@@ -1,0 +1,2540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Neon Air Hockey</title>
+
+  <style>
+    /* Every colour comes from these variables. Each game mode changes them (see applyTheme in the script). */
+    :root {
+      --bg: #0A0612;
+      --panel: rgba(21, 11, 42, 0.75);
+      --panel-solid: #150B2A;
+      --line: #2A1B4D;
+      --text: #F4F0FF;
+      --muted: #8E84B0;
+      --you: #FF2E97;
+      --cpu: #18E6FF;
+      --display: 'Orbitron', sans-serif;
+      --body: 'Rajdhani', sans-serif;
+    }
+
+    /* Fill the whole window with the game and hide scrollbars */
+    html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
+    /* touch-action: none stops the phone from scrolling while you drag */
+    canvas { display: block; touch-action: none; }
+    button { font-family: inherit; }
+
+    /* Difficulty picker: top-right on big screens, bottom-centre on small ones */
+    #ui {
+      position: fixed; top: 16px; right: 16px; z-index: 30;
+      display: flex; align-items: center; gap: 10px;
+      font-family: var(--body); user-select: none; -webkit-user-select: none;
+    }
+    #ui .label { color: var(--muted); font-size: 15px; font-weight: 600; letter-spacing: 0.2em; }
+    #ui button {
+      font-family: var(--display); font-size: 12px; font-weight: 700;
+      letter-spacing: 0.15em; text-transform: uppercase;
+      color: var(--muted); background: var(--panel);
+      border: 1px solid var(--line); border-radius: 6px; padding: 9px 16px;
+      cursor: pointer; transition: all 0.18s ease;
+    }
+    #ui button:hover {
+      color: var(--text); border-color: var(--cpu); transform: translateY(-1px);
+      box-shadow: 0 0 12px color-mix(in srgb, var(--cpu) 40%, transparent);
+    }
+    #ui button:active { transform: translateY(1px) scale(0.97); }
+    #ui button.active {
+      color: var(--cpu); border-color: var(--cpu);
+      box-shadow: 0 0 14px color-mix(in srgb, var(--cpu) 60%, transparent), inset 0 0 10px color-mix(in srgb, var(--cpu) 20%, transparent);
+      text-shadow: 0 0 8px color-mix(in srgb, var(--cpu) 80%, transparent);
+    }
+    #ui button, #mute, #rematch, #modeBtn, .card, #modesClose { touch-action: manipulation; }
+    #ui button:focus-visible, #mute:focus-visible, #rematch:focus-visible, #modeBtn:focus-visible, .card:focus-visible, #modesClose:focus-visible {
+      outline: 2px solid var(--you); outline-offset: 3px;
+    }
+
+    /* Game mode button: top-left on big screens, under the score bar on small ones */
+    #modeBtn {
+      position: fixed; top: 16px; left: 16px; z-index: 30;
+      display: flex; align-items: center; gap: 10px;
+      font-family: var(--display); font-size: 12px; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase;
+      color: var(--text); background: var(--panel);
+      border: 1px solid var(--line); border-radius: 6px; padding: 9px 14px;
+      cursor: pointer; transition: all 0.18s ease; user-select: none; -webkit-user-select: none;
+    }
+    #modeBtn .dot { width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(90deg, var(--you) 50%, var(--cpu) 50%); box-shadow: 0 0 8px var(--you); }
+    #modeBtn .caret { color: var(--muted); font-size: 10px; }
+    #modeBtn:hover { border-color: var(--you); transform: translateY(-1px); box-shadow: 0 0 12px color-mix(in srgb, var(--you) 40%, transparent); }
+    #modeBtn:active { transform: translateY(1px) scale(0.97); }
+
+    @media (max-width: 1100px) {
+      #ui { top: auto; bottom: 14px; right: auto; left: 50%; transform: translateX(-50%); }
+      #ui button { padding: 8px 12px; font-size: 11px; }
+      #modeBtn { top: 76px; left: 50%; transform: translateX(-50%); padding: 7px 12px; font-size: 11px; }
+      #modeBtn:hover { transform: translateX(-50%) translateY(-1px); }
+      #modeBtn:active { transform: translateX(-50%) translateY(1px) scale(0.97); }
+    }
+
+    /* Sound button (bottom-left) */
+    #mute {
+      position: fixed; left: 16px; bottom: 16px; z-index: 30;
+      width: 40px; height: 40px; padding: 0; display: flex; align-items: center; justify-content: center;
+      color: var(--muted); background: var(--panel);
+      border: 1px solid var(--line); border-radius: 6px; cursor: pointer; transition: all 0.18s ease;
+    }
+    #mute:hover { color: var(--text); border-color: var(--you); transform: translateY(-1px); box-shadow: 0 0 12px color-mix(in srgb, var(--you) 40%, transparent); }
+    #mute:active { transform: translateY(1px) scale(0.95); }
+    #mute .slash { display: none; }
+    #mute.off .slash { display: block; stroke: var(--you); }
+    #mute.off .waves { display: none; }
+    @media (max-width: 600px) { #ui .label { display: none; } #ui button { padding: 8px 10px; } }
+
+    #boot {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+      padding: 24px; box-sizing: border-box; z-index: 1; line-height: 1.5;
+      font-family: var(--body); font-size: 20px; letter-spacing: 0.1em; color: var(--muted);
+    }
+
+    /* Score bar (top centre) */
+    #hud {
+      position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 10;
+      display: flex; align-items: center; gap: 22px; pointer-events: none;
+      font-family: var(--display); user-select: none; -webkit-user-select: none;
+      padding: 8px 22px; border-radius: 10px;
+      background: var(--panel); border: 1px solid var(--line);
+    }
+    #hud .side { display: flex; align-items: center; gap: 12px; }
+    #hud .who { font-family: var(--body); font-size: 16px; letter-spacing: 0.25em; }
+    #hud .num { font-family: 'Rajdhani', sans-serif; font-weight: 600; font-size: 46px; line-height: 1; min-width: 1ch; text-align: center; display: inline-block; }
+    #hud .you .who, #hud .you .num { color: var(--you); text-shadow: 0 0 12px color-mix(in srgb, var(--you) 80%, transparent); }
+    #hud .cpu .who, #hud .cpu .num { color: var(--cpu); text-shadow: 0 0 12px color-mix(in srgb, var(--cpu) 80%, transparent); }
+    #hud .mid { font-family: var(--body); font-size: 13px; letter-spacing: 0.3em; color: var(--muted); }
+    .pop { animation: pop 0.55s cubic-bezier(.2, 1.6, .4, 1); }
+    @keyframes pop { 0% { transform: scale(1); } 35% { transform: scale(1.6); } 100% { transform: scale(1); } }
+    @media (max-width: 600px) {
+      #hud { gap: 12px; padding: 6px 14px; }
+      #hud .num { font-size: 34px; }
+      #hud .mid { display: none; }
+    }
+
+    /* Goal flash and GOAL! banner */
+    #flash {
+      position: fixed; inset: 0; pointer-events: none; opacity: 0; z-index: 5;
+      background: radial-gradient(circle at center, var(--c) 0%, transparent 70%);
+    }
+    #flash.go { animation: flash 0.8s ease-out; }
+    @keyframes flash { 0% { opacity: 0.55; } 100% { opacity: 0; } }
+
+    #banner {
+      position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%); z-index: 15;
+      pointer-events: none; opacity: 0; white-space: nowrap;
+      font-family: var(--display); font-weight: 700; letter-spacing: 0.12em;
+      font-size: clamp(44px, 11vw, 110px);
+      color: var(--c); text-shadow: 0 0 18px var(--c), 0 0 48px var(--c);
+    }
+    #banner.go { animation: banner 1.4s ease-out; }
+    @keyframes banner {
+      0%   { opacity: 0; transform: translate(-50%, -50%) scale(0.5); }
+      18%  { opacity: 1; transform: translate(-50%, -50%) scale(1.12); }
+      30%  { transform: translate(-50%, -50%) scale(1); }
+      80%  { opacity: 1; }
+      100% { opacity: 0; transform: translate(-50%, -50%) scale(1.05); }
+    }
+
+    /* Black fade used when switching game modes */
+    #fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 25; transition: opacity 0.3s ease; }
+    #fade.on { opacity: 1; }
+
+    /* Win screen */
+    #win {
+      position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+      background: color-mix(in srgb, var(--bg) 78%, transparent); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+      font-family: var(--display); user-select: none; -webkit-user-select: none;
+      transition: opacity 0.4s ease;
+    }
+    #win.hidden { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 0.4s ease, visibility 0s linear 0.4s; }
+    #win .card {
+      text-align: center; padding: 38px 54px 34px; border-radius: 16px;
+      background: var(--panel-solid); border: 1px solid var(--c);
+      box-shadow: 0 0 30px var(--c), inset 0 0 24px rgba(255, 255, 255, 0.04);
+      transform: scale(1); transition: transform 0.45s cubic-bezier(.2, 1.4, .4, 1);
+    }
+    #win.hidden .card { transform: scale(0.85); }
+    #winTitle {
+      font-size: clamp(34px, 8vw, 64px); letter-spacing: 0.1em;
+      color: var(--c); text-shadow: 0 0 16px var(--c), 0 0 40px var(--c);
+    }
+    #winScore { margin: 14px 0 28px; font-family: 'Rajdhani', sans-serif; font-weight: 600; font-size: 40px; letter-spacing: 0.2em; color: var(--text); }
+    #winScore .y { color: var(--you); } #winScore .c { color: var(--cpu); }
+    #rematch {
+      font-family: var(--display); font-size: 15px; font-weight: 700;
+      letter-spacing: 0.18em; text-transform: uppercase; cursor: pointer;
+      color: var(--text); background: transparent; border: 2px solid var(--c); border-radius: 8px;
+      padding: 13px 34px; transition: all 0.18s ease;
+    }
+    #rematch:hover { background: var(--c); color: var(--bg); transform: translateY(-2px); box-shadow: 0 0 24px var(--c); }
+    #rematch:active { transform: translateY(1px) scale(0.97); }
+
+    /* Game mode picker */
+    #modes {
+      position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box;
+      background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+      font-family: var(--body); user-select: none; -webkit-user-select: none; transition: opacity 0.3s ease;
+    }
+    #modes.hidden { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 0.3s ease, visibility 0s linear 0.3s; }
+    #modes .panel {
+      width: min(960px, 100%); max-height: 92vh; overflow: auto; box-sizing: border-box;
+      background: var(--panel-solid); border: 1px solid var(--line); border-radius: 16px; padding: 22px 22px 18px;
+      box-shadow: 0 0 40px color-mix(in srgb, var(--you) 25%, transparent);
+    }
+    #modes h2 { margin: 0 0 4px; font-family: var(--display); font-size: clamp(18px, 3.4vw, 26px); letter-spacing: 0.14em; color: var(--text); }
+    #modes .sub { margin: 0 0 16px; color: var(--muted); font-size: 15px; letter-spacing: 0.08em; }
+    #modesClose {
+      position: absolute; top: 14px; right: 16px; width: 36px; height: 36px; border-radius: 8px; cursor: pointer;
+      color: var(--muted); background: transparent; border: 1px solid var(--line); font-size: 16px; line-height: 1;
+    }
+    #modesClose:hover { color: var(--text); border-color: var(--you); }
+    #modes .panelwrap { position: relative; width: min(960px, 100%); }
+    #modeGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+    .card {
+      display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 10px 10px 12px; border-radius: 12px; cursor: pointer;
+      color: var(--text); background: color-mix(in srgb, var(--panel-solid) 70%, #000); border: 1px solid var(--line);
+      transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .card:hover { transform: translateY(-3px); border-color: var(--c1); box-shadow: 0 8px 24px color-mix(in srgb, var(--c1) 30%, transparent); }
+    .card:active { transform: translateY(0) scale(0.98); }
+    .card.current { border-color: var(--c1); box-shadow: 0 0 0 1px var(--c1), 0 0 22px color-mix(in srgb, var(--c1) 40%, transparent); }
+    .card .swatch {
+      position: relative; height: 70px; border-radius: 8px; overflow: hidden;
+      background:
+        radial-gradient(circle at 50% 50%, var(--c3) 0 5px, transparent 6px),
+        linear-gradient(180deg, var(--c2) 0 5px, transparent 5px calc(100% - 5px), var(--c1) calc(100% - 5px)),
+        linear-gradient(180deg, color-mix(in srgb, var(--sbg) 85%, var(--c2)), var(--sbg) 50%, color-mix(in srgb, var(--sbg) 85%, var(--c1)));
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+    .card .swatch::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: rgba(255, 255, 255, 0.35); }
+    .card .cname { font-family: var(--display); font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; margin-top: 4px; }
+    .card .ctag { font-size: 14px; color: var(--muted); line-height: 1.25; min-height: 36px; }
+    .card .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+    .card .chips i { font-style: normal; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+    #modes .hint { margin: 14px 0 0; color: var(--muted); font-size: 13px; letter-spacing: 0.1em; text-align: center; }
+  </style>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700&family=Rajdhani:wght@600&family=Cinzel:wght@700&family=Black+Ops+One&family=Exo+2:wght@700&family=Bungee&display=swap" rel="stylesheet">
+
+  <!-- Tells the browser where to download Three.js from (a CDN) -->
+  <script type="importmap">
+    { "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      } }
+  </script>
+</head>
+<body>
+
+<div id="hud">
+  <div class="side you"><span class="who">YOU</span><span class="num" id="scoreYou">0</span></div>
+  <div class="mid" id="firstTo">FIRST TO 7</div>
+  <div class="side cpu"><span class="num" id="scoreCpu">0</span><span class="who">CPU</span></div>
+</div>
+
+<div id="flash"></div>
+<div id="banner"></div>
+<div id="fade"></div>
+
+<div id="win" class="hidden" inert>
+  <div class="card">
+    <div id="winTitle"></div>
+    <div id="winScore"></div>
+    <button id="rematch">Rematch</button>
+  </div>
+</div>
+
+<div id="modes" class="hidden" inert role="dialog" aria-label="Choose a game mode">
+  <div class="panelwrap">
+    <div class="panel">
+      <h2>Choose your arena</h2>
+      <p class="sub">Every arena changes the look, the table and how the puck moves.</p>
+      <div id="modeGrid"></div>
+      <p class="hint">Press <b>Esc</b> to close &nbsp;&middot;&nbsp; <b>N</b> opens this menu</p>
+    </div>
+    <button id="modesClose" aria-label="Close">&#10005;</button>
+  </div>
+</div>
+
+<button id="modeBtn" aria-haspopup="dialog" title="Change game mode (N)">
+  <span class="dot"></span><span id="modeName">Neon Arcade</span><span class="caret">&#9660;</span>
+</button>
+
+<button id="mute" aria-label="Toggle sound" title="Sound on/off (M)">
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/>
+    <path class="waves" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>
+    <path class="slash" d="M17 9l5 6M22 9l-5 6"/>
+  </svg>
+</button>
+
+<div id="ui">
+  <span class="label">CPU</span>
+  <div id="levels" style="display:flex; gap:8px;">
+    <button data-level="easy">Easy</button>
+    <button data-level="normal">Normal</button>
+    <button data-level="hard">Hard</button>
+  </div>
+</div>
+
+<div id="boot">Loading Neon Air Hockey&hellip;</div>
+<script>
+  // If the game hasn't started after 8 seconds, tell the player what might be wrong
+  setTimeout(function () {
+    var b = document.getElementById('boot');
+    if (b) b.innerHTML = 'Could not start the game.<br><br>It loads its 3D code from the internet and needs a browser with WebGL.<br>Check your connection, then refresh the page.';
+  }, 8000);
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+/* ---------- 1. Settings and small helpers ---------- */
+const COLORS = { pink: 0xFF2E97, cyan: 0x18E6FF };   // the original neon colours (the Neon Arcade mode)
+
+const TABLE_W    = 10;    // width  (left to right)
+const TABLE_L    = 18;    // length (computer end to your end)
+const GOAL_W     = 4;     // width of each goal opening
+const PADDLE_R   = 0.8;   // paddle radius
+const PUCK_R     = 0.5;   // puck radius
+const WALL       = 0.5;   // rail thickness
+const SLOT_DEPTH = 1.2;   // how deep the goal pocket is
+
+// Your side is +z (near the camera). The computer's side is -z (far away).
+
+const clamp = THREE.MathUtils.clamp;
+const hex = n => '#' + new THREE.Color(n).getHexString();          // 0xFF2E97 -> '#ff2e97'
+const el = id => document.getElementById(id);
+
+// A tiny seeded random generator, so every mode's textures look the same each time you load
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* ---------- 2. The game modes ---------- */
+// Everything that makes a mode different is in here: colours, look, physics, sound and menu text.
+//   phys.friction   how fast the puck slows down      phys.wallE / paddleE  how bouncy walls / paddles are (1 = perfect)
+//   phys.wallMu / paddleMu  grip when the puck scrapes (this makes it spin)
+//   phys.paddleRate how snappy your paddle follows you (small = heavy and slidey)
+//   phys.bump       random little kicks from rough ground
+const THEMES = {
+  neon: {
+    name: 'Neon Arcade', tagline: 'Pink vs cyan in a dark arcade at night. The classic.',
+    tags: ['Balanced', 'Glowing'],
+    you: 0xFF2E97, cpu: 0x18E6FF, puck: 0xFFE14D,
+    bg: 0x0A0612, fog: 0x0A0612, fogNear: 7, fogFar: 37, swatchBg: '#150B2A',
+    surfaceBody: 0x10091f, table: { rough: 0.45, metal: 0.3, env: 0.7 },
+    rail: { color: 0x0f0820, rough: 0.4, metal: 0.5, halo: 0.16 },
+    mark: { color: 0xffffff, opacity: 0.35 },
+    light: { amb: 0xffffff, ambI: 0.35, teamI: 120 },
+    bloom: [0.45, 0.45, 0.55], grade: { tint: [1, 1, 1], vig: 0.38, grain: 0.035, ab: 0.0035 },
+    phys: { friction: 0.35, wallE: 0.95, wallMu: 0.12, paddleE: 0.9, paddleMu: 0.25, maxSpeed: 28, paddleRate: 7.6, bump: 0, spinDamp: 0.8 },
+    paddle: 'disc', puckLook: { emis: 0.8, rough: 0.3, metal: 0.2, mark: 0x7a5a00 },
+    snd: { pitch: 1, pT: 'triangle', wT: 'square', nP: 2600, nW: 4200, you: [523, 659, 784, 1047], cpu: [392, 330, 262, 196], gT: 'triangle', lT: 'sawtooth' },
+    ui: { panel: 'rgba(21,11,42,0.75)', solid: '#150B2A', line: '#2A1B4D', text: '#F4F0FF', muted: '#8E84B0', display: "'Orbitron', sans-serif" },
+  },
+  arctic: {
+    name: 'Arctic Ice', tagline: 'A frozen night under the aurora. Ice is slippery: shots keep gliding.',
+    tags: ['Slippery', 'Fast', 'Glassy'],
+    you: 0x35F2C2, cpu: 0xB07CFF, puck: 0xF4FBFF,
+    bg: 0x0b1a2b, fog: 0x15324c, fogNear: 6, fogFar: 40, swatchBg: '#1b3a57',
+    surfaceBody: 0x6fa6c8, table: { rough: 0.12, metal: 0.05, env: 1.0 },
+    rail: { color: 0xcfeaff, rough: 0.15, metal: 0.05, halo: 0.10 },
+    mark: { color: 0xffffff, opacity: 0.55 },
+    light: { amb: 0x9fc4ff, ambI: 0.6, teamI: 90 },
+    bloom: [0.4, 0.6, 0.6], grade: { tint: [0.96, 1.0, 1.07], vig: 0.3, grain: 0.03, ab: 0.003 },
+    phys: { friction: 0.09, wallE: 0.97, wallMu: 0.03, paddleE: 0.93, paddleMu: 0.1, maxSpeed: 32, paddleRate: 4.6, bump: 0, spinDamp: 0.25 },
+    paddle: 'crystal', puckLook: { emis: 0.35, rough: 0.1, metal: 0.1, mark: 0x4a90c0 },
+    snd: { pitch: 1.6, pT: 'sine', wT: 'sine', nP: 6000, nW: 7000, you: [784, 988, 1175, 1568], cpu: [659, 523, 440, 330], gT: 'sine', lT: 'sine' },
+    ui: { panel: 'rgba(10,28,46,0.72)', solid: '#0c2238', line: '#25557a', text: '#EAF6FF', muted: '#8DB4D0', display: "'Exo 2', sans-serif" },
+  },
+  temple: {
+    name: 'Ancient Temple', tagline: 'Torchlit sandstone and gold. Stone walls soak up speed, so every hit counts.',
+    tags: ['Heavy', 'Grippy', 'Stone walls'],
+    you: 0xFFC93C, cpu: 0x2FD6C4, puck: 0xFFF3D6,
+    bg: 0x1a0f08, fog: 0x2a160a, fogNear: 6, fogFar: 34, swatchBg: '#6b4a28',
+    surfaceBody: 0x8a6a3c, table: { rough: 0.55, metal: 0.1, env: 0.35 },
+    rail: { color: 0x8a6a3c, rough: 0.6, metal: 0.3, halo: 0.10 },
+    mark: { color: 0xffd27a, opacity: 0.6 },
+    light: { amb: 0xffd9a0, ambI: 0.5, teamI: 70 },
+    bloom: [0.5, 0.5, 0.45], grade: { tint: [1.06, 1.0, 0.92], vig: 0.45, grain: 0.04, ab: 0.002 },
+    phys: { friction: 0.5, wallE: 0.78, wallMu: 0.35, paddleE: 0.85, paddleMu: 0.35, maxSpeed: 24, paddleRate: 8.5, bump: 0, spinDamp: 1.2 },
+    paddle: 'gold', puckLook: { emis: 0.15, rough: 0.35, metal: 0.7, mark: 0x6b4a1a },
+    snd: { pitch: 0.6, pT: 'sine', wT: 'triangle', nP: 900, nW: 1400, you: [330, 392, 440, 659], cpu: [294, 247, 220, 165], gT: 'triangle', lT: 'sine' },
+    ui: { panel: 'rgba(36,20,8,0.78)', solid: '#241408', line: '#6b4a28', text: '#FFF1D6', muted: '#C9A66B', display: "'Cinzel', serif" },
+  },
+  wasteland: {
+    name: 'Wasteland', tagline: 'Rusted metal in a burning junkyard. Rough ground makes the puck drag and jitter.',
+    tags: ['Rough', 'Bumpy', 'Gritty'],
+    you: 0xFF8A1F, cpu: 0x9BFF3D, puck: 0xEDEAD8,
+    bg: 0x1d1109, fog: 0x3a2410, fogNear: 6, fogFar: 32, swatchBg: '#5a3a22',
+    surfaceBody: 0x4a3426, table: { rough: 0.85, metal: 0.5, env: 0.2 },
+    rail: { color: 0x4a3426, rough: 0.8, metal: 0.6, halo: 0.08 },
+    mark: { color: 0xffd23a, opacity: 0.55 },
+    light: { amb: 0xffc590, ambI: 1.1, teamI: 70 },
+    bloom: [0.35, 0.5, 0.6], grade: { tint: [1.08, 0.98, 0.88], vig: 0.5, grain: 0.06, ab: 0.004 },
+    phys: { friction: 0.75, wallE: 0.82, wallMu: 0.4, paddleE: 0.84, paddleMu: 0.4, maxSpeed: 24, paddleRate: 8, bump: 0.9, spinDamp: 1.5 },
+    paddle: 'tyre', puckLook: { emis: 0.1, rough: 0.7, metal: 0.3, mark: 0x333333 },
+    snd: { pitch: 0.7, pT: 'sawtooth', wT: 'square', nP: 1200, nW: 1800, you: [220, 262, 330, 440], cpu: [196, 165, 147, 110], gT: 'square', lT: 'sawtooth' },
+    ui: { panel: 'rgba(30,16,8,0.8)', solid: '#26150a', line: '#6e4a2a', text: '#FFE9CC', muted: '#BF9468', display: "'Black Ops One', sans-serif" },
+  },
+  space: {
+    name: 'Deep Space', tagline: 'A station deck above a nebula. No friction at all: the puck never stops.',
+    tags: ['Zero-G', 'Frictionless', 'Very fast'],
+    you: 0x4DA3FF, cpu: 0xFF6A3D, puck: 0xFFFFFF,
+    bg: 0x02030a, fog: 0x04060f, fogNear: 10, fogFar: 60, swatchBg: '#0b1030',
+    surfaceBody: 0x0a1030, table: { rough: 0.2, metal: 0.6, env: 1.0 },
+    rail: { color: 0x1b2340, rough: 0.3, metal: 0.8, halo: 0.18 },
+    mark: { color: 0x7fb6ff, opacity: 0.5 },
+    light: { amb: 0x7a9cff, ambI: 0.45, teamI: 110 },
+    bloom: [0.65, 0.7, 0.5], grade: { tint: [0.96, 0.98, 1.06], vig: 0.4, grain: 0.025, ab: 0.005 },
+    phys: { friction: 0.03, wallE: 1.0, wallMu: 0.01, paddleE: 0.95, paddleMu: 0.08, maxSpeed: 34, paddleRate: 5.5, bump: 0, spinDamp: 0.1 },
+    paddle: 'orb', puckLook: { emis: 1.2, rough: 0.1, metal: 0.1, mark: 0x9fb4ff },
+    snd: { pitch: 1.2, pT: 'sine', wT: 'sine', nP: 3500, nW: 5000, you: [440, 554, 659, 880], cpu: [370, 311, 262, 208], gT: 'sine', lT: 'triangle' },
+    ui: { panel: 'rgba(6,10,28,0.78)', solid: '#080d24', line: '#1f2f66', text: '#E6EEFF', muted: '#7f93c8', display: "'Orbitron', sans-serif" },
+  },
+  volcano: {
+    name: 'Volcano', tagline: 'Black rock and rivers of lava. Heavy, snappy paddles that hit like hammers.',
+    tags: ['Powerful hits', 'Hot', 'Snappy'],
+    you: 0xFFB02E, cpu: 0x6FD3FF, puck: 0xFF4A1C,
+    bg: 0x120706, fog: 0x2a0d08, fogNear: 6, fogFar: 34, swatchBg: '#2a0f0a',
+    surfaceBody: 0x1c1412, table: { rough: 0.5, metal: 0.35, env: 0.5 },
+    rail: { color: 0x1c1412, rough: 0.5, metal: 0.4, halo: 0.2 },
+    mark: { color: 0xff8a3a, opacity: 0.6 },
+    light: { amb: 0xff7a4a, ambI: 0.45, teamI: 90 },
+    bloom: [0.65, 0.6, 0.4], grade: { tint: [1.1, 0.96, 0.9], vig: 0.5, grain: 0.045, ab: 0.004 },
+    phys: { friction: 0.42, wallE: 0.9, wallMu: 0.22, paddleE: 0.98, paddleMu: 0.3, maxSpeed: 30, paddleRate: 9.5, bump: 0.15, spinDamp: 1.0 },
+    paddle: 'magma', puckLook: { emis: 1.4, rough: 0.4, metal: 0.1, mark: 0xffd0a0 },
+    snd: { pitch: 0.55, pT: 'sawtooth', wT: 'sawtooth', nP: 700, nW: 1100, you: [196, 247, 294, 392], cpu: [175, 147, 131, 98], gT: 'sawtooth', lT: 'sawtooth' },
+    ui: { panel: 'rgba(30,10,6,0.8)', solid: '#220b07', line: '#6a2a16', text: '#FFE6D6', muted: '#C08a70', display: "'Bungee', sans-serif" },
+  },
+};
+const THEME_ORDER = Object.keys(THEMES);
+let theme = THEMES.neon;            // the mode that is currently active
+let currentThemeId = null;
+
+// The physics numbers of the current mode (copied from theme.phys when a mode starts)
+const PHYS = Object.assign({}, THEMES.neon.phys);
+
+/* ---------- 3. Scene, camera, renderer ---------- */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(theme.bg);
+scene.fog = new THREE.Fog(theme.fog, 30, 60);
+
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 160);
+const camLook = new THREE.Vector3(0, 0, 1);          // what the camera looks at (drifts a little with your paddle)
+const CAM_CENTER = new THREE.Vector3(0, 0, 1);       // the fixed point the camera position is measured from
+const camBase = new THREE.Vector3();   // the camera's normal position (sway and shake move it away and back)
+const camDir  = new THREE.Vector3(0, 14, 17.5).normalize(); // direction from table to camera
+
+const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;   // phones and tablets
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 1.5 : 2));
+document.body.appendChild(renderer.domElement);
+const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+// Post-processing: render -> neon bloom -> colour grade (vignette, grain, colour fringe) -> screen.
+// The render target uses multisampling (MSAA) so edges stay smooth even with post-processing.
+const composerTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: coarse ? 2 : 4 });
+const composer = new EffectComposer(renderer, composerTarget);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.45, 0.45, 0.55);
+composer.addPass(bloom);
+
+const GradeShader = {
+  uniforms: {
+    tDiffuse: { value: null }, uTime: { value: 0 }, uVig: { value: 0.38 }, uGrain: { value: 0.035 },
+    uAb: { value: 0.0035 }, uTint: { value: new THREE.Vector3(1, 1, 1) },
+  },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float uTime, uVig, uGrain, uAb; uniform vec3 uTint; varying vec2 vUv;
+    void main(){
+      vec2 c = vUv - 0.5;
+      float d = dot(c, c);
+      vec2 off = c * d * uAb * 6.0;                      // colour fringe, stronger toward the edges
+      vec3 col = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
+      col *= uTint;
+      col *= 1.0 - uVig * smoothstep(0.05, 0.65, d * 2.2);   // darker corners
+      float n = fract(sin(dot(vUv * vec2(1920.0, 1080.0) + uTime, vec2(12.9898, 78.233))) * 43758.5453);
+      col += (n - 0.5) * uGrain * 0.3;                            // film grain
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+};
+const gradePass = new ShaderPass(GradeShader);
+composer.addPass(gradePass);
+composer.addPass(new OutputPass());          // final colour conversion for the screen
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+  camera.aspect = w / h;
+  // On tall (phone) screens, move the camera back just enough that the table's width still fits
+  const dist = Math.max(23, 17.5 / camera.aspect);
+  // Keep the fog the same distance behind the table, or the far end would fade out on phones
+  scene.fog.near = dist + theme.fogNear;
+  scene.fog.far  = dist + theme.fogFar;
+  camBase.copy(camDir).multiplyScalar(dist).add(CAM_CENTER);
+  camera.position.copy(camBase);
+  camera.lookAt(camLook);
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+
+/* ---------- 4. Lights ---------- */
+const ambient = new THREE.AmbientLight(0xffffff, 0.35);
+scene.add(ambient);
+
+const youLight = new THREE.PointLight(COLORS.pink, 120, 30);
+youLight.position.set(0, 6, 6);        // over your half
+scene.add(youLight);
+const cpuLight = new THREE.PointLight(COLORS.cyan, 120, 30);
+cpuLight.position.set(0, 6, -6);       // over the computer's half
+scene.add(cpuLight);
+
+// Four extra lights that each mode can place and colour (torches, lava glow...). They always exist,
+// and are simply switched off (intensity 0) in modes that don't use them.
+const fxLights = [];
+for (let i = 0; i < 4; i++) {
+  const l = new THREE.PointLight(0xffffff, 0, 22, 2);
+  scene.add(l);
+  fxLights.push(l);
+}
+
+/* ---------- 5. Little textures used everywhere ---------- */
+function makeCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
+function canvasTex(c, opts = {}) {
+  const t = new THREE.CanvasTexture(c);
+  if (opts.srgb !== false) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = maxAniso;
+  if (opts.repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(opts.repeat, opts.repeat); }
+  return t;
+}
+function radialTex(stops, size = 128) {
+  const [c, g] = makeCanvas(size, size);
+  const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  stops.forEach(([p, col]) => grad.addColorStop(p, col));
+  g.fillStyle = grad; g.fillRect(0, 0, size, size);
+  return new THREE.CanvasTexture(c);
+}
+const dotTex    = radialTex([[0, 'rgba(255,255,255,1)'], [0.35, 'rgba(255,255,255,0.7)'], [1, 'rgba(255,255,255,0)']], 64);
+const glowTex   = radialTex([[0, 'rgba(255,255,255,0.9)'], [1, 'rgba(255,255,255,0)']], 128);
+const shadowTex = radialTex([[0, 'rgba(0,0,0,0.6)'], [0.6, 'rgba(0,0,0,0.28)'], [1, 'rgba(0,0,0,0)']], 128);
+const flameTex = (() => {          // a teardrop of fire
+  const [c, g] = makeCanvas(64, 128);
+  const grad = g.createRadialGradient(32, 90, 2, 32, 80, 50);
+  grad.addColorStop(0, 'rgba(255,255,255,1)'); grad.addColorStop(0.25, 'rgba(255,200,90,0.9)');
+  grad.addColorStop(0.6, 'rgba(255,100,20,0.4)'); grad.addColorStop(1, 'rgba(255,60,0,0)');
+  g.fillStyle = grad;
+  g.beginPath(); g.moveTo(32, 2); g.bezierCurveTo(60, 50, 62, 90, 32, 126); g.bezierCurveTo(2, 90, 4, 50, 32, 2); g.fill();
+  return new THREE.CanvasTexture(c);
+})();
+
+/* ---------- 6. The table ---------- */
+// The table body (a rounded block) and, on top of it, a flat plane that carries each mode's surface picture
+const tableBody = new THREE.Mesh(
+  new RoundedBoxGeometry(TABLE_W, 0.4, TABLE_L, 3, 0.05),
+  new THREE.MeshStandardMaterial({ color: theme.surfaceBody, roughness: 0.6, metalness: 0.3 })
+);
+tableBody.position.y = -0.2;             // so the top sits exactly at y = 0
+scene.add(tableBody);
+
+const tableTop = new THREE.Mesh(
+  new THREE.PlaneGeometry(TABLE_W, TABLE_L),
+  new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.3 })
+);
+tableTop.rotation.x = -Math.PI / 2;
+tableTop.position.y = 0.003;
+scene.add(tableTop);
+
+// Markings on the table (centre line, circle, goal creases)
+function flat(geometry, color, opacity = 1) {
+  const m = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, transparent: true, opacity }));
+  m.rotation.x = -Math.PI / 2;         // lay it flat on the table
+  m.position.y = 0.01;
+  return m;
+}
+const marks = {
+  line:   flat(new THREE.PlaneGeometry(TABLE_W, 0.08), 0xffffff, 0.35),
+  circle: flat(new THREE.RingGeometry(1.6, 1.68, 64), 0xffffff, 0.35),
+  creaseNear: flat(new THREE.RingGeometry(2.6, 2.68, 48, 1, 0, Math.PI), COLORS.pink, 0.8),
+  creaseFar:  flat(new THREE.RingGeometry(2.6, 2.68, 48, 1, Math.PI, Math.PI), COLORS.cyan, 0.8),
+};
+marks.creaseNear.position.z =  TABLE_L / 2;     // your goal
+marks.creaseFar.position.z  = -TABLE_L / 2;     // computer goal
+Object.values(marks).forEach(m => scene.add(m));
+
+/* ---------- 7. Rails ---------- */
+// One wall piece = rounded base + a bright tube on top + a soft halo for the glow.
+// "team" says whose colour it takes ('you' or 'cpu'). We remember every piece so modes can restyle them
+// and so a hit can make the nearest rail flash.
+const rails = [];
+const railBaseMat = new THREE.MeshStandardMaterial({ color: 0x0f0820, roughness: 0.4, metalness: 0.5 });
+function addRail(cx, cz, w, d, team) {
+  const H = 0.6;
+
+  const base = new THREE.Mesh(new RoundedBoxGeometry(w, H, d, 3, 0.07), railBaseMat);
+  base.position.set(cx, H / 2, cz);
+  scene.add(base);
+
+  // The tube is thin across and full length along the wall
+  const t = 0.14;
+  const tw = w > d ? w : t;
+  const td = w > d ? t : d;
+
+  const tube = new THREE.Mesh(new THREE.BoxGeometry(tw, t, td), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  tube.position.set(cx, H + t / 2, cz);
+  scene.add(tube);
+
+  // Bigger, see-through, additive box = fake neon glow
+  const halo = new THREE.Mesh(
+    new THREE.BoxGeometry(tw + 0.45, 0.45, td + 0.45),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false })
+  );
+  halo.position.copy(tube.position);
+  scene.add(halo);
+
+  rails.push({ team, cx, cz, w, d, tube, halo, flash: 0 });
+}
+
+const sideX = TABLE_W / 2 + WALL / 2;              // x of the side rails
+const sideLen = TABLE_L + WALL * 2;                // side rails also cover the corners
+const half = sideLen / 2;
+
+// Side rails, split in two: the computer's half and your half
+for (const s of [-1, 1]) {
+  addRail(s * sideX, -half / 2, WALL, half, 'cpu');
+  addRail(s * sideX,  half / 2, WALL, half, 'you');
+}
+// End rails, each with a gap in the middle for the goal
+const endLen = (TABLE_W - GOAL_W) / 2;             // length of one end-rail piece
+const endX   = GOAL_W / 2 + endLen / 2;
+for (const s of [-1, 1]) {
+  addRail(s * endX,  TABLE_L / 2 + WALL / 2, endLen, WALL, 'you');   // your end
+  addRail(s * endX, -TABLE_L / 2 - WALL / 2, endLen, WALL, 'cpu');   // computer end
+}
+
+/* ---------- 8. The two goals ---------- */
+const goals = {};
+function addGoal(team, z) {
+  const dir = Math.sign(z);
+
+  // A dark slot behind the opening where the puck will disappear
+  const slot = new THREE.Mesh(new THREE.BoxGeometry(GOAL_W, 0.3, SLOT_DEPTH), new THREE.MeshBasicMaterial({ color: 0x030108 }));
+  slot.position.set(0, -0.15, z + dir * SLOT_DEPTH / 2);
+  scene.add(slot);
+
+  // Glowing goal line across the opening
+  const line = flat(new THREE.PlaneGeometry(GOAL_W, 0.12), 0xffffff, 1);
+  line.position.set(0, 0.02, z);
+  scene.add(line);
+
+  // Wider soft glow around the line (it pulses when a goal is scored)
+  const glow = flat(new THREE.PlaneGeometry(GOAL_W, 1.2), 0xffffff, 0.18);
+  glow.material.blending = THREE.AdditiveBlending;
+  glow.material.depthWrite = false;
+  glow.position.set(0, 0.015, z - dir * 0.5);
+  scene.add(glow);
+
+  goals[team] = { slot, line, glow, pulse: 0 };
+}
+addGoal('you',  TABLE_L / 2);    // your goal (near)
+addGoal('cpu', -TABLE_L / 2);    // computer goal (far)
+
+/* ---------- 9. The paddles ---------- */
+// Each mode gives the paddles their own shape. This table says how to build each shape.
+const PADDLE_STYLES = {
+  disc:    { knob: () => new THREE.CylinderGeometry(PADDLE_R * 0.45, PADDLE_R * 0.55, 0.3, 32), rim: false, rough: 0.3,  metal: 0.3, emis: 0.6 },
+  crystal: { knob: () => new THREE.OctahedronGeometry(0.46, 0),                                  rim: true,  rough: 0.1,  metal: 0.1, emis: 0.45 },
+  gold:    { knob: () => new THREE.SphereGeometry(0.4, 28, 18),                                  rim: true,  rough: 0.25, metal: 0.95, emis: 0.2 },
+  tyre:    { knob: () => new THREE.CylinderGeometry(0.34, 0.34, 0.34, 6),                        rim: true,  rough: 0.75, metal: 0.5, emis: 0.12 },
+  orb:     { knob: () => new THREE.SphereGeometry(0.42, 28, 18),                                 rim: true,  rough: 0.1,  metal: 0.2, emis: 1.1 },
+  magma:   { knob: () => new THREE.ConeGeometry(0.44, 0.55, 7),                                  rim: true,  rough: 0.5,  metal: 0.2, emis: 1.0 },
+};
+
+function makePaddle() {
+  const group = new THREE.Group();           // this one moves around the table (physics)
+  const tilt = new THREE.Group();            // this one leans in the direction of movement
+  group.add(tilt);
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(PADDLE_R, PADDLE_R, 0.3, 48),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.6, roughness: 0.3, metalness: 0.3 }));
+  base.position.y = 0.15;
+  tilt.add(base);
+
+  const knob = new THREE.Mesh(PADDLE_STYLES.disc.knob(),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.9, roughness: 0.2, metalness: 0.2 }));
+  knob.position.y = 0.42;
+  tilt.add(knob);
+
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(PADDLE_R, 0.07, 10, 48),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.8, roughness: 0.4, metalness: 0.5 }));
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.16;
+  tilt.add(rim);
+
+  // Glow pool on the table under the paddle, and a soft dark shadow
+  const pool = new THREE.Mesh(new THREE.CircleGeometry(PADDLE_R * 2.2, 40),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }));
+  pool.rotation.x = -Math.PI / 2;
+  pool.position.y = 0.02;
+  group.add(pool);
+
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(PADDLE_R * 3.2, PADDLE_R * 3.2),
+    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }));
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.set(0.1, 0.012, 0.15);
+  group.add(shadow);
+
+  group.userData = { tilt, base, knob, rim, pool, kick: 0, style: 'disc' };
+  scene.add(group);
+  return group;
+}
+
+function stylePaddle(pad, color, styleName) {
+  const u = pad.userData, st = PADDLE_STYLES[styleName];
+  const c = new THREE.Color(color);
+  u.style = styleName;
+  u.base.material.color.copy(c);  u.base.material.emissive.copy(c);
+  u.base.material.emissiveIntensity = st.emis; u.base.material.roughness = st.rough; u.base.material.metalness = st.metal;
+  u.knob.geometry.dispose();
+  u.knob.geometry = st.knob();
+  u.knob.material.color.copy(c).lerp(new THREE.Color(0xffffff), 0.55);
+  u.knob.material.emissive.copy(c);
+  u.knob.material.emissiveIntensity = st.emis + 0.4;
+  u.knob.material.roughness = st.rough; u.knob.material.metalness = Math.min(1, st.metal + 0.1);
+  u.rim.visible = st.rim;
+  // the rim is dark rubber on the tyre paddle, and glows in the team colour on the others
+  const rubber = styleName === 'tyre';
+  u.rim.material.color.set(rubber ? 0x1a1512 : color);
+  u.rim.material.emissive.set(rubber ? 0x000000 : color);
+  u.rim.material.emissiveIntensity = rubber ? 0 : 0.9;
+  u.rim.scale.setScalar(rubber ? 1.04 : 1);
+  u.pool.material.color.copy(c);
+}
+
+const paddle = makePaddle();   // you
+paddle.position.set(0, 0, TABLE_L / 4);
+const cpu = makePaddle();      // the computer
+cpu.position.set(0, 0, -TABLE_L / 4);
+
+/* ---------- 10. The puck ---------- */
+const puck = new THREE.Group();
+const puckSpinner = new THREE.Group();     // turns when the puck is spinning
+puck.add(puckSpinner);
+
+const puckBody = new THREE.Mesh(new THREE.CylinderGeometry(PUCK_R, PUCK_R, 0.2, 40),
+  new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.8, roughness: 0.3, metalness: 0.2 }));
+puckBody.position.y = 0.1;
+puckSpinner.add(puckBody);
+
+// A small mark on top so you can SEE the puck spin
+const puckMark = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.03, 0.09), new THREE.MeshBasicMaterial({ color: 0x333333 }));
+puckMark.position.y = 0.215;
+puckSpinner.add(puckMark);
+const puckRing = new THREE.Mesh(new THREE.TorusGeometry(PUCK_R * 0.97, 0.025, 8, 40),
+  new THREE.MeshBasicMaterial({ color: 0xffffff }));
+puckRing.rotation.x = Math.PI / 2; puckRing.position.y = 0.2;
+puckSpinner.add(puckRing);
+
+// Glow pool under the puck, plus a soft dark shadow
+const puckGlow = new THREE.Mesh(new THREE.CircleGeometry(PUCK_R * 1.9, 32),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));
+puckGlow.rotation.x = -Math.PI / 2; puckGlow.position.y = 0.02;
+puck.add(puckGlow);
+const puckShadow = new THREE.Mesh(new THREE.PlaneGeometry(PUCK_R * 3, PUCK_R * 3),
+  new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }));
+puckShadow.rotation.x = -Math.PI / 2; puckShadow.position.set(0.06, 0.012, 0.1);
+puck.add(puckShadow);
+scene.add(puck);
+
+/* ---------- 11. Mouse / finger / keyboard control (your half only) ---------- */
+const target = new THREE.Vector3(0, 0, TABLE_L / 4);   // where the paddle wants to go
+const raycaster = new THREE.Raycaster();
+const tablePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);   // the flat table top
+const mouse = new THREE.Vector2();
+const hit = new THREE.Vector3();
+let modesOpen = false;     // true while the game-mode menu is showing (the game is paused then)
+
+function movePaddleTarget(event) {
+  // Turn the pointer position into -1..1 coordinates
+  mouse.x =  (event.clientX / window.innerWidth)  * 2 - 1;
+  mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+  // Shoot a ray from the camera through the pointer and find where it hits the table
+  raycaster.setFromCamera(mouse, camera);
+  if (!raycaster.ray.intersectPlane(tablePlane, hit)) return;
+
+  // Keep the paddle inside the walls and on YOUR half (z > 0)
+  target.x = clamp(hit.x, -TABLE_W / 2 + PADDLE_R, TABLE_W / 2 - PADDLE_R);
+  target.z = clamp(hit.z, PADDLE_R, TABLE_L / 2 - PADDLE_R);
+}
+
+// Pointer events work for both mouse and touch
+window.addEventListener('pointermove', movePaddleTarget);
+window.addEventListener('pointerdown', movePaddleTarget);
+
+// Keyboard: arrow keys or WASD move the paddle, M turns the sound on/off, N opens the mode menu
+const keysDown = new Set();
+const KEY_DIRS = { ArrowLeft: 'l', a: 'l', ArrowRight: 'r', d: 'r', ArrowUp: 'u', w: 'u', ArrowDown: 'd', s: 'd' };
+window.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;          // leave browser shortcuts alone
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (k === 'Escape' && modesOpen) { closeModes(); return; }
+  if (modesOpen) return;                                   // the menu is open: keys belong to the menu
+  if (KEY_DIRS[k]) { keysDown.add(KEY_DIRS[k]); e.preventDefault(); }   // preventDefault stops the page scrolling
+  else if (k === 'm' && !e.repeat) muteBtn.click();
+  else if (k === 'n' && !e.repeat) openModes();
+});
+window.addEventListener('keyup', e => {
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (KEY_DIRS[k]) keysDown.delete(KEY_DIRS[k]);
+});
+window.addEventListener('blur', () => keysDown.clear());   // don't get stuck moving if you switch window while holding a key
+
+function updateKeyboard(dt) {
+  if (!keysDown.size) return;
+  const step = 16 * dt;                                    // units per second
+  const dx = (keysDown.has('r') ? 1 : 0) - (keysDown.has('l') ? 1 : 0);
+  const dz = (keysDown.has('d') ? 1 : 0) - (keysDown.has('u') ? 1 : 0);   // "up" = toward the computer = -z
+  target.x = clamp(target.x + dx * step, -TABLE_W / 2 + PADDLE_R, TABLE_W / 2 - PADDLE_R);
+  target.z = clamp(target.z + dz * step, PADDLE_R, TABLE_L / 2 - PADDLE_R);
+}
+
+/* ---------- 12. Pictures for each mode's table and floor (drawn in code, so no image files) ---------- */
+const SURF_W = 640, SURF_H = 1152;                 // 64 pixels per table unit
+const mixHex = (a, b, t) => '#' + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
+function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+
+// A crack that wanders and branches (used for ice, lava and dry earth)
+function crack(g, R, x, y, ang, len, depth, width) {
+  g.beginPath(); g.moveTo(x, y);
+  let cx = x, cy = y, a = ang;
+  const segs = Math.max(3, Math.floor(len / 14));
+  for (let i = 0; i < segs; i++) {
+    a += (R() - 0.5) * 0.8;
+    cx += Math.cos(a) * len / segs; cy += Math.sin(a) * len / segs;
+    g.lineTo(cx, cy);
+    if (depth > 0 && R() < 0.22) {
+      g.lineWidth = width; g.stroke();
+      crack(g, R, cx, cy, a + (R() < 0.5 ? -1 : 1) * (0.5 + R() * 0.7), len * 0.55, depth - 1, width * 0.7);
+      g.beginPath(); g.moveTo(cx, cy);
+    }
+  }
+  g.lineWidth = width; g.stroke();
+}
+function blotches(g, R, w, h, n, rMin, rMax, colorFn) {
+  for (let i = 0; i < n; i++) {
+    const x = R() * w, y = R() * h, r = rMin + R() * (rMax - rMin);
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, colorFn(R)); grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+}
+function specks(g, R, w, h, n, colorFn, size = 1.5) {
+  for (let i = 0; i < n; i++) { g.fillStyle = colorFn(R); g.fillRect(R() * w, R() * h, size * (0.5 + R()), size * (0.5 + R())); }
+}
+
+const SURFACE_DRAW = {
+  neon(g, R, th) {
+    const gr = g.createLinearGradient(0, 0, 0, SURF_H);
+    gr.addColorStop(0, mixHex(0x150B2A, th.cpu, 0.16)); gr.addColorStop(0.5, '#150B2A'); gr.addColorStop(1, mixHex(0x150B2A, th.you, 0.16));
+    g.fillStyle = gr; g.fillRect(0, 0, SURF_W, SURF_H);
+    g.strokeStyle = 'rgba(140,110,230,0.10)'; g.lineWidth = 1;
+    for (let x = 0; x <= SURF_W; x += 64) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, SURF_H); g.stroke(); }
+    for (let y = 0; y <= SURF_H; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(SURF_W, y); g.stroke(); }
+    specks(g, R, SURF_W, SURF_H, 500, r => `rgba(200,180,255,${0.05 + r() * 0.12})`, 1.5);
+  },
+  arctic(g, R) {
+    const gr = g.createLinearGradient(0, 0, SURF_W, SURF_H);
+    gr.addColorStop(0, '#bfe3f6'); gr.addColorStop(0.5, '#8cc4e6'); gr.addColorStop(1, '#b3dcf2');
+    g.fillStyle = gr; g.fillRect(0, 0, SURF_W, SURF_H);
+    blotches(g, R, SURF_W, SURF_H, 220, 30, 120, r => r() < 0.5 ? 'rgba(255,255,255,0.22)' : 'rgba(70,130,190,0.16)');
+    g.lineCap = 'round';
+    for (let i = 0; i < 34; i++) {
+      g.strokeStyle = 'rgba(255,255,255,0.55)';
+      crack(g, R, R() * SURF_W, R() * SURF_H, R() * 6.28, 90 + R() * 200, 2, 1.1);
+    }
+    g.strokeStyle = 'rgba(30,90,150,0.18)';
+    for (let i = 0; i < 14; i++) crack(g, R, R() * SURF_W, R() * SURF_H, R() * 6.28, 80 + R() * 160, 1, 2.4);
+    g.strokeStyle = 'rgba(255,255,255,0.14)'; g.lineWidth = 1;     // skate scratches
+    for (let i = 0; i < 90; i++) { const y = R() * SURF_H, x = R() * SURF_W; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 120, y + (R() - 0.5) * 40, x + 260, y + (R() - 0.5) * 60); g.stroke(); }
+    specks(g, R, SURF_W, SURF_H, 700, r => `rgba(255,255,255,${0.25 + r() * 0.5})`, 2);
+  },
+  temple(g, R, th) {
+    g.fillStyle = '#8a6a3c'; g.fillRect(0, 0, SURF_W, SURF_H);
+    const rowH = 96;
+    for (let row = 0, y = 0; y < SURF_H; row++, y += rowH) {
+      let x = -(row % 2) * 64;
+      while (x < SURF_W) {
+        const w = 128;
+        g.fillStyle = `hsl(${32 + R() * 8}, ${34 + R() * 12}%, ${50 + R() * 14}%)`;
+        g.fillRect(x, y, w, rowH);
+        g.strokeStyle = 'rgba(50,28,10,0.65)'; g.lineWidth = 3; g.strokeRect(x, y, w, rowH);
+        x += w;
+      }
+    }
+    blotches(g, R, SURF_W, SURF_H, 120, 20, 90, r => r() < 0.5 ? 'rgba(255,230,170,0.12)' : 'rgba(60,35,15,0.16)');
+    specks(g, R, SURF_W, SURF_H, 900, r => `rgba(40,22,8,${0.1 + r() * 0.25})`, 2);
+    // a golden sun in the middle, with rays
+    const cx = SURF_W / 2, cy = SURF_H / 2;
+    g.save(); g.translate(cx, cy);
+    for (let i = 0; i < 24; i++) {
+      g.rotate(Math.PI / 12);
+      g.fillStyle = 'rgba(255,205,90,0.22)';
+      g.beginPath(); g.moveTo(112, -7); g.lineTo(190, 0); g.lineTo(112, 7); g.fill();
+    }
+    g.restore();
+    g.strokeStyle = 'rgba(255,205,90,0.55)'; g.lineWidth = 4;
+    g.beginPath(); g.arc(cx, cy, 150, 0, 6.283); g.stroke();
+    // gold border and little carved symbols
+    g.strokeStyle = 'rgba(255,200,80,0.7)'; g.lineWidth = 6; g.strokeRect(22, 22, SURF_W - 44, SURF_H - 44);
+    g.lineWidth = 2; g.strokeRect(34, 34, SURF_W - 68, SURF_H - 68);
+    g.strokeStyle = 'rgba(90,55,15,0.7)'; g.lineWidth = 3;
+    for (let i = 0; i < 20; i++) {
+      for (const sx of [58, SURF_W - 58]) {
+        const y = 80 + i * ((SURF_H - 160) / 19);
+        g.beginPath();
+        const k = (i * 7 + (sx > 100 ? 3 : 0)) % 4;
+        if (k === 0) { g.arc(sx, y, 9, 0, 6.283); g.moveTo(sx, y + 9); g.lineTo(sx, y + 24); g.moveTo(sx - 8, y + 15); g.lineTo(sx + 8, y + 15); }
+        else if (k === 1) { g.moveTo(sx - 14, y); g.quadraticCurveTo(sx, y - 12, sx + 14, y); g.quadraticCurveTo(sx, y + 12, sx - 14, y); g.moveTo(sx + 3, y); g.arc(sx, y, 3, 0, 6.283); }
+        else if (k === 2) { g.moveTo(sx - 14, y + 8); g.lineTo(sx - 7, y - 8); g.lineTo(sx, y + 8); g.lineTo(sx + 7, y - 8); g.lineTo(sx + 14, y + 8); }
+        else { g.moveTo(sx - 10, y + 10); g.lineTo(sx, y - 12); g.lineTo(sx + 10, y + 10); g.closePath(); }
+        g.stroke();
+      }
+    }
+  },
+  wasteland(g, R) {
+    g.fillStyle = '#4a3426'; g.fillRect(0, 0, SURF_W, SURF_H);
+    for (let y = 0; y < SURF_H; y += 192) for (let x = 0; x < SURF_W; x += 160) {
+      g.fillStyle = `hsl(${16 + R() * 10}, ${30 + R() * 22}%, ${22 + R() * 12}%)`;
+      g.fillRect(x, y, 160, 192);
+      g.strokeStyle = 'rgba(15,8,4,0.8)'; g.lineWidth = 4; g.strokeRect(x + 2, y + 2, 156, 188);
+      g.fillStyle = 'rgba(190,150,110,0.55)';                       // rivets
+      for (const [rx, ry] of [[14, 14], [146, 14], [14, 178], [146, 178]]) { g.beginPath(); g.arc(x + rx, y + ry, 4.5, 0, 6.283); g.fill(); }
+    }
+    blotches(g, R, SURF_W, SURF_H, 90, 30, 110, r => r() < 0.55 ? 'rgba(200,90,20,0.22)' : 'rgba(10,6,4,0.3)');   // rust and oil
+    g.strokeStyle = 'rgba(210,190,160,0.18)'; g.lineWidth = 1.2;
+    for (let i = 0; i < 110; i++) { const x = R() * SURF_W, y = R() * SURF_H; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (R() - 0.5) * 140, y + (R() - 0.5) * 140); g.stroke(); }
+    specks(g, R, SURF_W, SURF_H, 800, r => `rgba(255,190,120,${0.08 + r() * 0.2})`, 2);
+    // hazard stripes at both goal ends
+    for (const y0 of [0, SURF_H - 56]) {
+      g.save(); g.beginPath(); g.rect(0, y0, SURF_W, 56); g.clip();
+      for (let x = -80; x < SURF_W + 80; x += 56) {
+        g.fillStyle = '#e0b020'; g.beginPath(); g.moveTo(x, y0 + 56); g.lineTo(x + 28, y0 + 56); g.lineTo(x + 56, y0); g.lineTo(x + 28, y0); g.fill();
+      }
+      g.fillStyle = 'rgba(30,18,8,0.45)'; g.fillRect(0, y0, SURF_W, 56);
+      g.restore();
+    }
+  },
+  space(g, R) {
+    const gr = g.createLinearGradient(0, 0, 0, SURF_H);
+    gr.addColorStop(0, '#0a1238'); gr.addColorStop(0.5, '#050a24'); gr.addColorStop(1, '#0a1238');
+    g.fillStyle = gr; g.fillRect(0, 0, SURF_W, SURF_H);
+    const hr = 38, hh = hr * Math.sqrt(3);
+    for (let row = -1; row < SURF_H / hh + 1; row++) for (let col = -1; col < SURF_W / (hr * 1.5) + 1; col++) {
+      const cx = col * hr * 1.5, cy = row * hh + (col % 2) * hh / 2;
+      g.beginPath();
+      for (let k = 0; k < 6; k++) { const a = Math.PI / 3 * k; g.lineTo(cx + hr * Math.cos(a), cy + hr * Math.sin(a)); }
+      g.closePath();
+      if (R() < 0.12) { g.fillStyle = `rgba(80,150,255,${0.06 + R() * 0.1})`; g.fill(); }
+      g.strokeStyle = 'rgba(90,150,255,0.22)'; g.lineWidth = 1.5; g.stroke();
+    }
+    g.lineCap = 'round';
+    for (let i = 0; i < 16; i++) {                                // glowing circuit lines
+      let x = R() * SURF_W, y = R() * SURF_H;
+      g.strokeStyle = 'rgba(110,210,255,0.5)'; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y);
+      for (let s = 0; s < 5; s++) { if (R() < 0.5) x += (R() - 0.5) * 240; else y += (R() - 0.5) * 240; g.lineTo(x, y); }
+      g.stroke(); g.fillStyle = 'rgba(160,230,255,0.9)'; g.beginPath(); g.arc(x, y, 4, 0, 6.283); g.fill();
+    }
+    specks(g, R, SURF_W, SURF_H, 260, r => `rgba(190,220,255,${0.2 + r() * 0.6})`, 1.8);
+  },
+  volcano(g, R) {
+    g.fillStyle = '#120c0a'; g.fillRect(0, 0, SURF_W, SURF_H);
+    blotches(g, R, SURF_W, SURF_H, 240, 30, 130, r => r() < 0.5 ? 'rgba(60,40,32,0.35)' : 'rgba(0,0,0,0.45)');
+    g.lineCap = 'round'; g.shadowColor = '#ff6a10'; g.shadowBlur = 16;
+    for (let i = 0; i < 9; i++) {
+      const x = R() * SURF_W, y = R() * SURF_H, a = R() * 6.28, len = 120 + R() * 260;
+      g.strokeStyle = 'rgba(255,90,10,0.55)'; crack(g, rng(i * 977 + 5), x, y, a, len, 2, 5);
+      g.strokeStyle = 'rgba(255,215,140,0.95)'; crack(g, rng(i * 977 + 5), x, y, a, len, 2, 1.6);
+    }
+    g.shadowBlur = 0;
+    specks(g, R, SURF_W, SURF_H, 500, r => `rgba(255,${100 + Math.floor(r() * 100)},30,${0.2 + r() * 0.5})`, 2);
+  },
+};
+
+// Seamless-ish ground tiles for the area around the table
+const FLOOR_DRAW = {
+  arctic(g, R, S) {
+    g.fillStyle = '#6c93b2'; g.fillRect(0, 0, S, S);
+    blotches(g, R, S, S, 60, 30, 110, r => r() < 0.5 ? 'rgba(220,240,255,0.35)' : 'rgba(40,80,130,0.3)');
+    specks(g, R, S, S, 500, r => `rgba(255,255,255,${0.25 + r() * 0.6})`, 2);
+  },
+  temple(g, R, S) {
+    g.fillStyle = '#7a5a36'; g.fillRect(0, 0, S, S);
+    for (let y = 0; y < S; y += 128) for (let x = 0; x < S; x += 128) {
+      g.fillStyle = `hsl(${30 + R() * 8}, ${30 + R() * 14}%, ${34 + R() * 12}%)`; g.fillRect(x, y, 128, 128);
+      g.strokeStyle = 'rgba(30,16,6,0.7)'; g.lineWidth = 4; g.strokeRect(x, y, 128, 128);
+    }
+    blotches(g, R, S, S, 40, 20, 70, r => 'rgba(20,10,4,0.22)');
+    specks(g, R, S, S, 700, r => `rgba(220,180,110,${0.1 + r() * 0.25})`, 2);
+  },
+  wasteland(g, R, S) {
+    g.fillStyle = '#5b3d22'; g.fillRect(0, 0, S, S);
+    blotches(g, R, S, S, 80, 24, 90, r => r() < 0.5 ? 'rgba(130,86,46,0.4)' : 'rgba(30,18,8,0.4)');
+    g.strokeStyle = 'rgba(25,14,6,0.7)'; g.lineCap = 'round';
+    for (let i = 0; i < 12; i++) crack(g, R, R() * S, R() * S, R() * 6.28, 80 + R() * 120, 2, 2);
+    specks(g, R, S, S, 600, r => `rgba(180,130,80,${0.15 + r() * 0.3})`, 2.5);
+  },
+  volcano(g, R, S) {
+    g.fillStyle = '#140d0b'; g.fillRect(0, 0, S, S);
+    blotches(g, R, S, S, 70, 24, 90, r => r() < 0.5 ? 'rgba(70,46,36,0.4)' : 'rgba(0,0,0,0.5)');
+    g.lineCap = 'round'; g.shadowColor = '#ff6a10'; g.shadowBlur = 10;
+    for (let i = 0; i < 6; i++) {
+      const x = R() * S, y = R() * S, a = R() * 6.28;
+      g.strokeStyle = 'rgba(255,90,10,0.5)'; crack(g, rng(i + 40), x, y, a, 120 + R() * 100, 2, 3.5);
+      g.strokeStyle = 'rgba(255,210,130,0.9)'; crack(g, rng(i + 40), x, y, a, 120 + R() * 100, 2, 1.1);
+    }
+  },
+};
+
+const surfaceTextures = {}, floorTextures = {};
+function surfaceTexture(id) {
+  if (!surfaceTextures[id]) {
+    const [c, g] = makeCanvas(SURF_W, SURF_H);
+    SURFACE_DRAW[id](g, rng(hashStr(id)), THEMES[id]);
+    surfaceTextures[id] = canvasTex(c);
+  }
+  return surfaceTextures[id];
+}
+function floorTexture(id, repeat) {
+  if (!floorTextures[id]) {
+    const [c, g] = makeCanvas(512, 512);
+    FLOOR_DRAW[id](g, rng(hashStr('floor' + id)), 512);
+    floorTextures[id] = canvasTex(c, { repeat });
+  }
+  return floorTextures[id];
+}
+function lavaTexture() {
+  const [c, g] = makeCanvas(256, 256);
+  const R = rng(77);
+  g.fillStyle = '#e8480c'; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 60; i++) {
+    const x = R() * 256, y = R() * 256, r = 14 + R() * 40;
+    for (const ox of [-256, 0, 256]) for (const oy of [-256, 0, 256]) {
+      const grad = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+      grad.addColorStop(0, i % 3 === 0 ? 'rgba(255,230,120,0.9)' : i % 3 === 1 ? 'rgba(255,150,30,0.7)' : 'rgba(90,16,4,0.65)');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = grad; g.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+    }
+  }
+  return canvasTex(c, { repeat: 1 });
+}
+
+/* ---------- 13. Reflections: each mode gets its own little "studio" to reflect in the glossy surfaces ---------- */
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envMaps = {};
+function getEnvMap(id) {
+  if (envMaps[id]) return envMaps[id];
+  const th = THEMES[id], s = new THREE.Scene();
+  s.add(new THREE.Mesh(new THREE.SphereGeometry(20, 32, 16),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(th.fog).multiplyScalar(1.6), side: THREE.BackSide })));
+  const panel = (col, k, w, h, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(col).multiplyScalar(k), side: THREE.DoubleSide }));
+    m.position.set(x, y, z); m.lookAt(0, 0, 0); s.add(m);
+  };
+  panel(th.you, 5, 12, 3, 0, 6, 12);   panel(th.cpu, 5, 12, 3, 0, 6, -12);   // the two team colours
+  panel(th.you, 2, 3, 8, 12, 5, 4);    panel(th.cpu, 2, 3, 8, -12, 5, -4);
+  panel(0xffffff, 3, 14, 6, 0, 16, 0);                                       // a soft light overhead
+  envMaps[id] = pmrem.fromScene(s, 0.04).texture;
+  return envMaps[id];
+}
+
+/* ---------- 14. Building blocks for the scenery ---------- */
+function stdMat(color, o = {}) {
+  return new THREE.MeshStandardMaterial({
+    color, roughness: o.rough ?? 0.8, metalness: o.metal ?? 0, emissive: o.emissive ?? 0x000000, emissiveIntensity: o.ei ?? 1,
+    flatShading: o.flat ?? false, transparent: o.opacity !== undefined, opacity: o.opacity ?? 1, envMapIntensity: o.env ?? 0.35,
+  });
+}
+function mesh(geo, mat, x, y, z, parent) { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; }
+const FLOOR_Y = -0.46;
+function addFloor(g, id) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(220, 220),
+    new THREE.MeshStandardMaterial({ map: floorTexture(id, 44), roughness: 0.95, metalness: 0, envMapIntensity: 0.2 }));
+  m.rotation.x = -Math.PI / 2; m.position.y = FLOOR_Y;
+  g.add(m);
+  return m;
+}
+function setFx(i, color, intensity, x, y, z, dist = 22) {
+  const l = fxLights[i];
+  l.color.set(color); l.intensity = intensity; l.position.set(x, y, z); l.distance = dist;
+  l.userData.base = intensity;
+}
+// Floating particles that drift inside a box and wrap around (snow, dust, embers, ash...)
+function makeParticles(g, o) {
+  const n = o.count, pos = new Float32Array(n * 3), R = rng(o.seed || 3);
+  const [bx, by, bz] = o.box, [cx, cy, cz] = o.center;
+  for (let i = 0; i < n; i++) { pos[i * 3] = cx + (R() - 0.5) * bx; pos[i * 3 + 1] = cy + (R() - 0.5) * by; pos[i * 3 + 2] = cz + (R() - 0.5) * bz; }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({
+    size: o.size, map: dotTex, color: o.color, transparent: true, opacity: o.opacity ?? 0.8,
+    blending: o.additive === false ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true,
+  }));
+  pts.frustumCulled = false;
+  g.add(pts);
+  const [vx, vy, vz] = o.vel, j = o.jitter || 0;
+  return {
+    update(t, dt) {
+      for (let i = 0; i < n; i++) {
+        const k = i * 3, ph = i * 1.7;
+        pos[k]     += (vx + Math.sin(t * 0.7 + ph) * j) * dt;
+        pos[k + 1] += (vy + Math.cos(t * 0.9 + ph * 1.3) * j * 0.4) * dt;
+        pos[k + 2] += (vz + Math.sin(t * 0.5 + ph * 0.7) * j) * dt;
+        if (pos[k]     > cx + bx / 2) pos[k]     -= bx; else if (pos[k]     < cx - bx / 2) pos[k]     += bx;
+        if (pos[k + 1] > cy + by / 2) pos[k + 1] -= by; else if (pos[k + 1] < cy - by / 2) pos[k + 1] += by;
+        if (pos[k + 2] > cz + bz / 2) pos[k + 2] -= bz; else if (pos[k + 2] < cz - bz / 2) pos[k + 2] += bz;
+      }
+      geo.attributes.position.needsUpdate = true;
+    },
+  };
+}
+// A flickering flame drawn as a sprite that always faces the camera
+function addFlame(g, list, x, y, z, size = 1.4, color = 0xffa040) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  s.position.set(x, y, z); s.scale.set(size * 0.7, size, 1);
+  g.add(s);
+  list.push({ s, size, ph: Math.random() * 10 });
+  return s;
+}
+function flickerFlames(list, t) {
+  for (const f of list) {
+    const k = 0.85 + Math.sin(t * 11 + f.ph) * 0.1 + Math.sin(t * 23 + f.ph * 2) * 0.07;
+    f.s.scale.set(f.size * 0.7 * (0.95 + (1 - k) * 0.6), f.size * k, 1);
+  }
+}
+function flickerFx(t, n) {
+  for (let i = 0; i < n; i++) {
+    const l = fxLights[i];
+    l.intensity = (l.userData.base || 0) * (0.82 + Math.sin(t * 9 + i * 2.1) * 0.09 + Math.sin(t * 21 + i) * 0.07 + Math.random() * 0.03);
+  }
+}
+
+/* ---------- 15. The scenery for each mode ---------- */
+// Each builder fills a group with props and returns { activate(), update(t, dt) }.
+
+// --- Arcade machines (used by Neon Arcade) ---
+const SCREEN_W = 128, SCREEN_H = 96;
+function screenBackground(c, w, h, top, bottom) {
+  const gr = c.createLinearGradient(0, 0, 0, h);
+  gr.addColorStop(0, top); gr.addColorStop(1, bottom);
+  c.fillStyle = gr; c.fillRect(0, 0, w, h);
+}
+function drawPong(c, t, w, h) {
+  screenBackground(c, w, h, '#2a0f5c', '#12062e');
+  c.fillStyle = '#6a3fd0';
+  for (let y = 2; y < h; y += 12) c.fillRect(w / 2 - 2, y, 4, 7);
+  const bx = (Math.sin(t * 1.7) * 0.5 + 0.5) * (w - 40) + 20;
+  const by = Math.abs(Math.sin(t * 2.3)) * (h - 36) + 18;
+  c.fillStyle = '#FF2E97'; c.fillRect(6, clamp(by - 18, 2, h - 38), 10, 36);
+  c.fillStyle = '#18E6FF'; c.fillRect(w - 16, clamp(h - by - 18, 2, h - 38), 10, 36);
+  c.fillStyle = '#FFE14D'; c.fillRect(bx - 6, by - 6, 12, 12);
+}
+function drawInvaders(c, t, w, h) {
+  screenBackground(c, w, h, '#0e1a4f', '#12062e');
+  const ox = Math.sin(t * 0.9) * 10, oy = (Math.floor(t * 0.6) % 4) * 4;
+  for (let r = 0; r < 4; r++) {
+    c.fillStyle = ['#FF2E97', '#18E6FF', '#FFE14D', '#FF2E97'][r];
+    for (let col = 0; col < 5; col++) c.fillRect(10 + ox + col * 22, 8 + oy + r * 15, 16, 10);
+  }
+  const px = w / 2 + Math.sin(t * 1.3) * 40;
+  c.fillStyle = '#18E6FF'; c.fillRect(px - 10, h - 16, 20, 8); c.fillRect(px - 3, h - 24, 6, 8);
+  c.fillStyle = '#F4F0FF'; c.fillRect(px - 2, h - 30 - ((t * 60) % 56), 4, 10);
+}
+function drawRacer(c, t, w, h) {
+  const horizon = h * 0.45;
+  const sky = c.createLinearGradient(0, 0, 0, horizon);
+  sky.addColorStop(0, '#3a0f7a'); sky.addColorStop(1, '#FF2E97');
+  c.fillStyle = sky; c.fillRect(0, 0, w, horizon);
+  c.fillStyle = '#FFE14D'; c.beginPath(); c.arc(w / 2, horizon - 2, 22, Math.PI, 0); c.fill();
+  c.fillStyle = '#1b0a3d'; c.fillRect(0, horizon, w, h - horizon);
+  const sway = Math.sin(t * 0.8) * 18;
+  c.strokeStyle = '#18E6FF'; c.lineWidth = 2;
+  for (let i = 0; i < 8; i++) { const p = ((t * 0.9 + i / 8) % 1), y = horizon + p * p * (h - horizon); c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
+  c.strokeStyle = '#FF2E97'; c.lineWidth = 4;
+  for (const side of [-1, 1]) { c.beginPath(); c.moveTo(w / 2 + sway * 0.3, horizon); c.lineTo(w / 2 + side * 70 + sway, h); c.stroke(); }
+  c.fillStyle = '#F4F0FF'; c.fillRect(w / 2 - 10 + sway * 0.4, h - 20, 20, 10);
+}
+const SCREEN_GAMES = [drawPong, drawInvaders, drawRacer];
+
+function marqueeTexture(text, color) {
+  const [c] = makeCanvas(256, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const draw = () => {
+    const g = c.getContext('2d');
+    g.fillStyle = '#0A0612'; g.fillRect(0, 0, 256, 64);
+    g.font = '700 30px Orbitron, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.shadowColor = color; g.shadowBlur = 14; g.fillStyle = color;
+    g.fillText(text, 128, 34);
+    tex.needsUpdate = true;
+  };
+  draw();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(draw);   // redraw once the font has loaded
+  return tex;
+}
+
+const cabinetScreens = [];
+function makeCabinet(color, name, gameIndex) {
+  const cab = new THREE.Group();
+  const dark  = new THREE.MeshStandardMaterial({ color: 0x120a24, roughness: 0.5, metalness: 0.3, envMapIntensity: 0.3 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0x07030f, roughness: 0.3, metalness: 0.5, envMapIntensity: 0.3 });
+  const glow  = new THREE.MeshBasicMaterial({ color });
+  const add = (geo, mat, x, y, z, rx = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.x = rx; cab.add(m); return m; };
+
+  add(new RoundedBoxGeometry(2.2, 4.2, 1.8, 3, 0.06), dark, 0, 2.1, 0);        // main body
+  add(new THREE.BoxGeometry(1.9, 1.5, 0.1), glass, 0, 2.9, 0.92);              // screen frame
+
+  const [canvas] = makeCanvas(SCREEN_W, SCREEN_H);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;                                           // chunky pixels
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.3), new THREE.MeshBasicMaterial({ map: tex }));
+  screen.position.set(0, 2.9, 0.98);
+  cab.add(screen);
+  cabinetScreens.push({ canvas, tex, draw: SCREEN_GAMES[gameIndex % SCREEN_GAMES.length], offset: Math.random() * 10 });
+
+  add(new THREE.PlaneGeometry(2.0, 0.5), new THREE.MeshBasicMaterial({ map: marqueeTexture(name, hex(color)) }), 0, 3.85, 0.93);   // marquee
+
+  add(new THREE.BoxGeometry(2.2, 0.15, 0.8), dark, 0, 1.9, 1.15, 0.2);           // control panel
+  add(new THREE.CylinderGeometry(0.04, 0.04, 0.3, 10), glass, -0.5, 2.1, 1.12);
+  add(new THREE.SphereGeometry(0.11, 14, 10), new THREE.MeshBasicMaterial({ color: 0xFF2E97 }), -0.5, 2.28, 1.12);
+  [0xFF2E97, 0x18E6FF, 0xFFE14D].forEach((col, i) => {
+    add(new THREE.CylinderGeometry(0.09, 0.09, 0.06, 14), new THREE.MeshBasicMaterial({ color: col }), 0.05 + i * 0.32, 2.0, 1.2);
+  });
+
+  add(new THREE.BoxGeometry(0.7, 0.5, 0.05), glass, 0, 1.0, 0.92);               // coin slot
+  add(new THREE.BoxGeometry(0.28, 0.04, 0.06), glow, 0, 1.1, 0.95);
+  for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.07, 4.0, 0.07), glow, sx * 1.1, 2.1, 0.92);   // glowing side strips
+
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(5, 5),
+    new THREE.MeshBasicMaterial({ map: glowTex, color, transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false }));
+  pool.rotation.x = -Math.PI / 2; pool.position.set(0, 0.02, 2.2);
+  cab.add(pool);
+  return cab;
+}
+
+const BUILDERS = {
+  /* ===== Neon Arcade: a dark arcade with a glowing grid floor and nine machines ===== */
+  neon(g) {
+    const grid = new THREE.GridHelper(80, 80, 0x2A1B4D, 0x1a0f33);
+    grid.position.y = FLOOR_Y + 0.01;
+    g.add(grid);
+    const CABS = [
+      [-11.5, -7,  Math.PI / 2, COLORS.pink, 'NEON RACER'], [-11.5, -1,  Math.PI / 2, COLORS.cyan, 'STAR RAID'],  [-11.5, 5,  Math.PI / 2, COLORS.pink, 'PIXEL PONG'],
+      [ 11.5, -7, -Math.PI / 2, COLORS.cyan, 'CYBER RUN'],  [ 11.5, -1, -Math.PI / 2, COLORS.pink, 'PIXEL PONG'], [ 11.5, 5, -Math.PI / 2, COLORS.cyan, 'NEON RACER'],
+      [-6.5, -16, 0, COLORS.cyan, 'STAR RAID'],             [    0, -16, 0, COLORS.pink, 'AIR HOCKEY'],          [  6.5, -16, 0, COLORS.cyan, 'CYBER RUN'],
+    ];
+    CABS.forEach(([x, z, turn, color, name], i) => {
+      const cab = makeCabinet(color, name, i);
+      cab.position.set(x, FLOOR_Y, z); cab.rotation.y = turn;
+      g.add(cab);
+    });
+    let screenTimer = 0;
+    return {
+      update(t, dt) {
+        screenTimer += dt;
+        if (screenTimer > 0.12) {            // redraw the arcade screens about 8 times a second
+          screenTimer = 0;
+          const now = performance.now() / 1000;
+          for (const sc of cabinetScreens) {
+            const gg = sc.canvas.getContext('2d');
+            sc.draw(gg, now + sc.offset, SCREEN_W, SCREEN_H);
+            gg.fillStyle = 'rgba(0,0,0,0.12)';                                   // scanlines
+            for (let y = 0; y < SCREEN_H; y += 3) gg.fillRect(0, y, SCREEN_W, 1);
+            sc.tex.needsUpdate = true;
+          }
+        }
+      },
+    };
+  },
+
+  /* ===== Arctic Ice: frozen lake, ice crystals, pines, falling snow ===== */
+  arctic(g) {
+    const R = rng(101);
+    addFloor(g, 'arctic');
+    mesh(new RoundedBoxGeometry(TABLE_W + 4.4, 0.55, TABLE_L + 4.4, 3, 0.15), stdMat(0xa9dcf5, { rough: 0.1, metal: 0.05, env: 1.2, opacity: 0.93 }), 0, -0.675, 0, g);
+
+    const crystal = stdMat(0x9fe8ff, { rough: 0.12, metal: 0.1, emissive: 0x2a9fd0, ei: 0.55, flat: true, opacity: 0.9, env: 1.2 });
+    [[-12, -12], [-15, -4], [-13, 4], [-12, 9], [12, -11], [15, -3], [13, 5], [12, 10], [-7, -17], [0, -19], [8, -17], [-4, -20], [16, -14], [-17, -10]].forEach(([x, z]) => {
+      const n = 3 + Math.floor(R() * 3);
+      for (let i = 0; i < n; i++) {
+        const h = 1.5 + R() * 4.5;
+        const m = mesh(new THREE.ConeGeometry(0.35 + R() * 0.45, h, 5), crystal, x + (R() - 0.5) * 2.2, FLOOR_Y + h / 2, z + (R() - 0.5) * 2.2, g);
+        m.rotation.set((R() - 0.5) * 0.5, R() * 3, (R() - 0.5) * 0.5);
+      }
+    });
+    const trunk = stdMat(0x3b2a1e), leaf = stdMat(0x17394a, { flat: true }), snow = stdMat(0xe8f6ff, { rough: 0.9 });
+    const pine = (x, z, s) => {
+      mesh(new THREE.CylinderGeometry(0.2 * s, 0.28 * s, 1.2 * s, 6), trunk, x, FLOOR_Y + 0.6 * s, z, g);
+      for (let i = 0; i < 4; i++) {
+        const r = (1.6 - i * 0.32) * s, y = FLOOR_Y + (1.3 + i * 1.05) * s;
+        mesh(new THREE.ConeGeometry(r, 1.6 * s, 7), leaf, x, y, z, g);
+        mesh(new THREE.ConeGeometry(r * 0.78, 0.9 * s, 7), snow, x, y + 0.42 * s, z, g);
+      }
+    };
+    for (let i = 0; i < 14; i++) pine((R() < 0.5 ? -1 : 1) * (14 + R() * 7), -17 + R() * 26, 0.9 + R() * 0.8);
+    for (let i = 0; i < 8; i++) pine(-14 + R() * 28, -19 - R() * 6, 1 + R() * 0.8);
+    for (let i = 0; i < 16; i++) {
+      const m = mesh(new THREE.SphereGeometry(1, 14, 8), snow, (R() - 0.5) * 36, FLOOR_Y, -22 + R() * 34, g);
+      m.scale.set(2 + R() * 3, 0.5 + R() * 0.7, 2 + R() * 3);
+      if (Math.abs(m.position.x) < 9 && m.position.z > -12) m.position.x += 12 * Math.sign(m.position.x || 1);
+    }
+    const flakes = makeParticles(g, { count: 650, box: [46, 26, 46], center: [0, 10, -4], vel: [0.5, -1.7, 0.2], jitter: 0.6, size: 0.17, color: 0xffffff, opacity: 0.9, seed: 5 });
+    return {
+      activate() { setFx(0, 0x35F2C2, 45, -8, 12, -8, 45); setFx(1, 0xB07CFF, 45, 8, 12, -4, 45); },
+      update(t, dt) { flakes.update(t, dt); crystal.emissiveIntensity = 0.55 + Math.sin(t * 1.3) * 0.15; },
+    };
+  },
+
+  /* ===== Ancient Temple: sandstone pillars, torches, a stepped pyramid ===== */
+  temple(g) {
+    const R = rng(202);
+    addFloor(g, 'temple');
+    const stone = stdMat(0xa88655, { rough: 0.85 }), darkStone = stdMat(0x6e5230, { rough: 0.9 });
+    const gold = stdMat(0xffc94a, { rough: 0.3, metal: 0.9, emissive: 0xaa6a00, ei: 0.5, env: 0.8 });
+    // stepped platform under the table
+    mesh(new RoundedBoxGeometry(TABLE_W + 4.6, 0.3, TABLE_L + 4.6, 2, 0.06), stone, 0, -0.55, 0, g);
+    mesh(new RoundedBoxGeometry(TABLE_W + 2.6, 0.2, TABLE_L + 2.6, 2, 0.05), darkStone, 0, -0.43, 0, g);
+
+    const pillar = (x, z, h, broken) => {
+      mesh(new THREE.BoxGeometry(2, 0.5, 2), darkStone, x, FLOOR_Y + 0.25, z, g);
+      const hh = broken ? h * 0.55 : h;
+      mesh(new THREE.CylinderGeometry(0.7, 0.8, hh, 14), stone, x, FLOOR_Y + 0.5 + hh / 2, z, g);
+      mesh(new THREE.CylinderGeometry(0.78, 0.78, 0.14, 14), gold, x, FLOOR_Y + 1.6, z, g);
+      if (!broken) {
+        mesh(new THREE.CylinderGeometry(0.78, 0.78, 0.14, 14), gold, x, FLOOR_Y + hh - 0.5, z, g);
+        mesh(new THREE.BoxGeometry(1.9, 0.55, 1.9), darkStone, x, FLOOR_Y + 0.5 + hh + 0.27, z, g);
+      } else {
+        for (let i = 0; i < 4; i++) { const m = mesh(new THREE.BoxGeometry(0.5 + R() * 0.7, 0.4, 0.5 + R() * 0.6), stone, x + (R() - 0.5) * 3.2, FLOOR_Y + 0.2, z + 1.2 + R() * 1.4, g); m.rotation.y = R() * 3; }
+      }
+    };
+    [-12.5, 12.5].forEach(x => [-13, -6, 1, 8].forEach((z, i) => pillar(x, z, 7.5, (i + (x > 0 ? 1 : 0)) % 3 === 2)));
+    [-8, -4, 0, 4, 8].forEach((x, i) => pillar(x, -18.5, 7.5, i === 1));
+    // a stepped pyramid behind the computer's end
+    for (let i = 0; i < 6; i++) mesh(new THREE.BoxGeometry(26 - i * 4, 1.1, 14 - i * 2), i % 2 ? darkStone : stone, 0, FLOOR_Y + 0.55 + i * 1.1, -27 - i * 0.3, g);
+    // obelisks
+    [-16, 16].forEach(x => { const m = mesh(new THREE.CylinderGeometry(0.35, 0.7, 9, 4), stone, x, FLOOR_Y + 4.5, -9, g); m.rotation.y = Math.PI / 4; mesh(new THREE.ConeGeometry(0.5, 1, 4), gold, x, FLOOR_Y + 9.4, -9, g).rotation.y = Math.PI / 4; });
+    // braziers with real flames and flickering light
+    const flames = [];
+    [[-8.5, -9.5], [8.5, -9.5], [-8.5, 8.5], [8.5, 8.5]].forEach(([x, z], i) => {
+      mesh(new THREE.CylinderGeometry(0.25, 0.4, 1.1, 8), darkStone, x, FLOOR_Y + 0.55, z, g);
+      mesh(new THREE.CylinderGeometry(0.6, 0.3, 0.45, 12), gold, x, FLOOR_Y + 1.3, z, g);
+      addFlame(g, flames, x, FLOOR_Y + 2.2, z, 1.9);
+      addFlame(g, flames, x + 0.15, FLOOR_Y + 2.0, z - 0.1, 1.3, 0xffd070);
+    });
+    const dust = makeParticles(g, { count: 320, box: [44, 12, 44], center: [0, 5, -4], vel: [0.12, 0.05, 0.06], jitter: 0.35, size: 0.11, color: 0xffd27a, opacity: 0.55, seed: 6 });
+    const embers = makeParticles(g, { count: 90, box: [24, 9, 24], center: [0, 4, 0], vel: [0.1, 1.1, 0.05], jitter: 0.5, size: 0.13, color: 0xff9040, opacity: 0.85, seed: 8 });
+    return {
+      activate() { [[-8.5, -9.5], [8.5, -9.5], [-8.5, 8.5], [8.5, 8.5]].forEach(([x, z], i) => setFx(i, 0xff9a40, 55, x, 3, z, 26)); },
+      update(t, dt) { dust.update(t, dt); embers.update(t, dt); flickerFlames(flames, t); flickerFx(t, 4); },
+    };
+  },
+
+  /* ===== Wasteland: wrecked cars, tyres, burning barrels, scrap walls ===== */
+  wasteland(g) {
+    const R = rng(303);
+    addFloor(g, 'wasteland');
+    const rust = stdMat(0x7a3a1c, { rough: 0.85, metal: 0.5 }), rust2 = stdMat(0x4e2a18, { rough: 0.9, metal: 0.4 });
+    const grey = stdMat(0x55514c, { rough: 0.8, metal: 0.5 }), rubber = stdMat(0x161412, { rough: 0.95 }), glassM = stdMat(0x10161a, { rough: 0.2, metal: 0.4 });
+    // a scrap-metal slab under the table
+    mesh(new RoundedBoxGeometry(TABLE_W + 3.6, 0.5, TABLE_L + 3.6, 2, 0.08), stdMat(0x3a2a20, { rough: 0.85, metal: 0.5 }), 0, -0.65, 0, g);
+
+    const wreck = (x, z, rot, mat) => {
+      const car = new THREE.Group(); car.position.set(x, FLOOR_Y, z); car.rotation.y = rot; car.rotation.z = (R() - 0.5) * 0.18; g.add(car);
+      mesh(new RoundedBoxGeometry(4.4, 1.0, 2, 2, 0.1), mat, 0, 0.75, 0, car);
+      mesh(new RoundedBoxGeometry(2.4, 0.9, 1.8, 2, 0.1), mat, -0.2, 1.65, 0, car);
+      mesh(new THREE.BoxGeometry(2.1, 0.55, 1.84), glassM, -0.2, 1.7, 0, car);
+      [[-1.4, 1.05], [1.4, 1.05], [-1.4, -1.05], [1.4, -1.05]].forEach(([wx, wz], i) => { if (R() < 0.8) { const w = mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.35, 14), rubber, wx, 0.5, wz, car); w.rotation.x = Math.PI / 2; } });
+    };
+    wreck(-13, -9, 0.4, rust); wreck(13.5, -4, -0.3, rust2); wreck(-14, 4, 1.8, rust2); wreck(12.5, 9, 2.4, rust); wreck(2, -20, 0.1, rust2); wreck(-9, -19, -0.5, rust);
+    for (const [x, z] of [[-11, -13], [11.5, -12], [-12, 10], [13, 1], [6, -18]]) {
+      const n = 2 + Math.floor(R() * 3);
+      for (let i = 0; i < n; i++) { const t = mesh(new THREE.TorusGeometry(0.62, 0.3, 10, 20), rubber, x + (i % 2) * 0.2, FLOOR_Y + 0.3 + i * 0.6, z, g); t.rotation.x = Math.PI / 2; }
+    }
+    const flames = [], barrels = [[-9.5, -10], [9.5, -10.5], [-9.5, 9], [10, 8.5], [-5, -17], [5.5, -16.5]];
+    barrels.forEach(([x, z], i) => {
+      mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.2, 14), i % 2 ? rust : stdMat(0x2f4a5a, { rough: 0.8, metal: 0.5 }), x, FLOOR_Y + 0.6, z, g);
+      if (i < 4) { addFlame(g, flames, x, FLOOR_Y + 1.9, z, 1.7, 0xff8a30); addFlame(g, flames, x + 0.1, FLOOR_Y + 1.7, z + 0.05, 1.1, 0xffd060); }
+    });
+    for (let i = 0; i < 9; i++) {                       // corrugated scrap walls
+      const h = 2.5 + R() * 3.5, m = mesh(new THREE.BoxGeometry(3.2 + R() * 2, h, 0.25), i % 2 ? grey : rust2, -18 + i * 4.5, FLOOR_Y + h / 2, -23 - R() * 2, g);
+      m.rotation.y = (R() - 0.5) * 0.3; m.rotation.z = (R() - 0.5) * 0.12;
+    }
+    for (let i = 0; i < 7; i++) {                       // anti-vehicle hedgehogs
+      const hx = (R() < 0.5 ? -1 : 1) * (8.5 + R() * 6), hz = -14 + R() * 24, hg = new THREE.Group(); hg.position.set(hx, FLOOR_Y + 0.6, hz);
+      for (const r of [[0, 0, 0], [0, 1.2, 0], [0, 0, 1.2]]) { const b = mesh(new THREE.BoxGeometry(2.2, 0.14, 0.14), grey, 0, 0, 0, hg); b.rotation.set(r[0], r[1], r[2]); }
+      g.add(hg);
+    }
+    const dust = makeParticles(g, { count: 480, box: [52, 12, 52], center: [0, 5, -5], vel: [1.8, 0.1, 0.4], jitter: 0.6, size: 0.24, color: 0xc9955a, opacity: 0.3, additive: false, seed: 9 });
+    const sparks = makeParticles(g, { count: 70, box: [26, 10, 26], center: [0, 4, 0], vel: [0.4, 1.5, 0.2], jitter: 0.8, size: 0.12, color: 0xff7a20, opacity: 0.9, seed: 12 });
+    return {
+      activate() { barrels.slice(0, 4).forEach(([x, z], i) => setFx(i, 0xff7a28, 55, x, 3, z, 26)); },
+      update(t, dt) { dust.update(t, dt); sparks.update(t, dt); flickerFlames(flames, t); flickerFx(t, 4); },
+    };
+  },
+
+  /* ===== Deep Space: a station deck above a nebula, asteroids and a ringed planet ===== */
+  space(g) {
+    const R = rng(404);
+    // the nebula all around (you see it below and beyond the deck)
+    const [nc, ng] = makeCanvas(2048, 1024);
+    ng.fillStyle = '#02030a'; ng.fillRect(0, 0, 2048, 1024);
+    ng.globalCompositeOperation = 'lighter';
+    const NR = rng(9);
+    for (let i = 0; i < 26; i++) {
+      const x = NR() * 2048, y = 200 + NR() * 700, r = 160 + NR() * 360, col = [[90, 40, 200], [30, 120, 255], [220, 50, 160], [20, 200, 200]][i % 4];
+      for (const ox of [-2048, 0, 2048]) { const gr = ng.createRadialGradient(x + ox, y, 0, x + ox, y, r); gr.addColorStop(0, `rgba(${col[0]},${col[1]},${col[2]},0.22)`); gr.addColorStop(1, 'rgba(0,0,0,0)'); ng.fillStyle = gr; ng.fillRect(x + ox - r, y - r, r * 2, r * 2); }
+    }
+    for (let i = 0; i < 2600; i++) { const a = NR(); ng.fillStyle = `rgba(255,255,255,${a * a})`; const s = NR() < 0.04 ? 3 : 1.5; ng.fillRect(NR() * 2048, NR() * 1024, s, s); }
+    ng.globalCompositeOperation = 'source-over';
+    g.add(new THREE.Mesh(new THREE.SphereGeometry(110, 48, 24), new THREE.MeshBasicMaterial({ map: canvasTex(nc), side: THREE.BackSide, fog: false, depthWrite: false })));
+
+    // the station deck, with hexagon panels
+    const [hc, hg] = makeCanvas(SURF_W, SURF_H);
+    SURFACE_DRAW.space(hg, rng(5), THEMES.space);   // reuse the hex-panel picture
+    const deckTex = canvasTex(hc);
+    const deckSide = stdMat(0x101a3a, { rough: 0.4, metal: 0.8, env: 0.8 });
+    const deck = new THREE.Mesh(new THREE.CylinderGeometry(19, 19, 0.6, 72), [deckSide, new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.4, metalness: 0.6, envMapIntensity: 0.7 }), deckSide]);
+    deck.position.y = -0.7; g.add(deck);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x4da3ff });
+    const rim = mesh(new THREE.TorusGeometry(19, 0.16, 8, 96), ringMat, 0, -0.4, 0, g); rim.rotation.x = Math.PI / 2;
+    const rim2 = mesh(new THREE.TorusGeometry(12.5, 0.06, 6, 96), new THREE.MeshBasicMaterial({ color: 0x4da3ff, transparent: true, opacity: 0.6 }), 0, -0.39, 0, g); rim2.rotation.x = Math.PI / 2;
+    // spokes with little windows
+    for (let k = 0; k < 6; k++) {
+      const a = k * Math.PI / 3 + 0.3, sp = new THREE.Group(); sp.rotation.y = a; sp.position.y = -1.3; g.add(sp);
+      mesh(new THREE.BoxGeometry(2.4, 1.2, 22), deckSide, 0, 0, 30, sp);
+      for (let w = 0; w < 7; w++) mesh(new THREE.BoxGeometry(0.06, 0.25, 0.7), new THREE.MeshBasicMaterial({ color: w % 3 ? 0x9fd0ff : 0xffd080 }), 1.23, 0.1, 21 + w * 2.6, sp);
+    }
+    // asteroids that turn slowly
+    const rocks = [], rockMat = stdMat(0x3a3f55, { rough: 0.9, metal: 0.2, flat: true, emissive: 0x0a1030, ei: 0.5 });
+    for (let i = 0; i < 24; i++) {
+      const a = R() * 6.283, r = 24 + R() * 30, s = 0.8 + R() * 2.6;
+      const m = mesh(new THREE.IcosahedronGeometry(s, 0), rockMat, Math.cos(a) * r, -9 + R() * 12, Math.sin(a) * r, g);
+      m.userData.spin = [(R() - 0.5) * 0.3, (R() - 0.5) * 0.3]; rocks.push(m);
+    }
+    // a ringed gas giant
+    const [pc, pg] = makeCanvas(512, 256); const PR = rng(31);
+    for (let y = 0; y < 256; y += 4) { pg.fillStyle = `hsl(${18 + PR() * 20 + (y > 128 ? 20 : 0)}, ${50 + PR() * 30}%, ${40 + PR() * 28}%)`; pg.fillRect(0, y, 512, 4); }
+    blotches(pg, PR, 512, 256, 14, 20, 60, r => 'rgba(255,230,190,0.18)');
+    const planet = mesh(new THREE.SphereGeometry(13, 40, 24), new THREE.MeshBasicMaterial({ map: canvasTex(pc), fog: false }), -28, -17, -36, g);
+    const pring = mesh(new THREE.RingGeometry(17, 24, 64), new THREE.MeshBasicMaterial({ color: 0xd8b88a, transparent: true, opacity: 0.55, side: THREE.DoubleSide, fog: false }), -28, -17, -36, g);
+    pring.rotation.x = Math.PI / 2 - 0.35; pring.rotation.y = 0.2;
+    const moon = mesh(new THREE.SphereGeometry(3.2, 24, 16), new THREE.MeshBasicMaterial({ color: 0x9aa3b8, fog: false }), 26, -10, -42, g);
+    const stars = makeParticles(g, { count: 260, box: [50, 24, 50], center: [0, 6, -4], vel: [0.05, 0.02, 0.03], jitter: 0.1, size: 0.1, color: 0xbcd4ff, opacity: 0.8, seed: 14 });
+    return {
+      activate() { setFx(0, 0x4466ff, 55, -10, 5, -8, 40); setFx(1, 0xff6a3d, 40, 12, 5, 8, 40); },
+      update(t, dt) {
+        stars.update(t, dt);
+        rocks.forEach(m => { m.rotation.x += m.userData.spin[0] * dt; m.rotation.y += m.userData.spin[1] * dt; });
+        planet.rotation.y += dt * 0.02; ringMat.color.setHSL(0.6, 0.9, 0.6 + Math.sin(t * 1.5) * 0.05);
+      },
+    };
+  },
+
+  /* ===== Volcano: lava rivers, rock spires, embers and ash ===== */
+  volcano(g) {
+    const R = rng(505);
+    addFloor(g, 'volcano');
+    const rock = stdMat(0x1d1513, { rough: 0.85, metal: 0.2, flat: true }), obsidian = stdMat(0x0b0809, { rough: 0.15, metal: 0.6, env: 1.0, flat: true });
+    // a black basalt slab under the table
+    mesh(new RoundedBoxGeometry(TABLE_W + 3.8, 0.5, TABLE_L + 3.8, 2, 0.08), rock, 0, -0.65, 0, g);
+    const lavaTex = lavaTexture();
+    const lavaMat = new THREE.MeshBasicMaterial({ map: lavaTex });
+    const pools = [[-15, -6, 6, 9], [15, -3, 5.5, 8], [-14, 9, 4.5, 5], [14, 10, 4.5, 5.5], [0, -22, 11, 4.5], [-9, -17, 4, 3], [10, -16, 4, 3.2]];
+    pools.forEach(([x, z, rx, rz]) => {
+      const p = mesh(new THREE.CircleGeometry(1, 36), lavaMat, x, FLOOR_Y + 0.02, z, g); p.rotation.x = -Math.PI / 2; p.scale.set(rx, rz, 1);
+      const h = mesh(new THREE.CircleGeometry(1, 36), new THREE.MeshBasicMaterial({ map: glowTex, color: 0xff6a1a, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }), x, FLOOR_Y + 0.05, z, g);
+      h.rotation.x = -Math.PI / 2; h.scale.set(rx * 1.7, rz * 1.7, 1);
+    });
+    for (let i = 0; i < 26; i++) {                       // rock spires
+      const a = R() < 0.5 ? -1 : 1, x = a * (9.5 + R() * 9), z = -20 + R() * 30, h = 2 + R() * 4, r = 0.5 + R() * 0.8;
+      if (Math.abs(x) < 9.3 && z > -12) continue;
+      const m = mesh(new THREE.ConeGeometry(r, h, 6), i % 5 === 0 ? obsidian : rock, x, FLOOR_Y + h / 2, z, g);
+      m.rotation.set((R() - 0.5) * 0.25, R() * 3, (R() - 0.5) * 0.25);
+      if (i % 4 === 0) mesh(new THREE.ConeGeometry(r * 0.25, h * 0.35, 6), new THREE.MeshBasicMaterial({ color: 0xff7a20 }), x, FLOOR_Y + h * 0.9, z, g);
+    }
+    for (let i = 0; i < 7; i++) {                        // obsidian columns with glowing seams
+      const x = (i % 2 ? 1 : -1) * (11 + R() * 2), z = -14 + i * 3.6, h = 4 + R() * 4;
+      mesh(new THREE.CylinderGeometry(0.7, 0.9, h, 6), obsidian, x, FLOOR_Y + h / 2, z, g);
+      mesh(new THREE.BoxGeometry(0.06, h * 0.9, 0.06), new THREE.MeshBasicMaterial({ color: 0xff7a20 }), x - Math.sign(x) * 0.62, FLOOR_Y + h / 2, z, g);
+    }
+    const embers = makeParticles(g, { count: 360, box: [44, 18, 44], center: [0, 7, -4], vel: [0.3, 2.3, 0.1], jitter: 0.7, size: 0.15, color: 0xff6a1a, opacity: 0.9, seed: 15 });
+    const ash = makeParticles(g, { count: 200, box: [44, 18, 44], center: [0, 7, -4], vel: [0.5, -0.6, 0.2], jitter: 0.5, size: 0.11, color: 0x9a8a82, opacity: 0.45, additive: false, seed: 16 });
+    return {
+      activate() { [[-12, -4], [12, -2], [-12, 8], [12, 9]].forEach(([x, z], i) => setFx(i, 0xff6a1a, 70, x, 2, z, 28)); },
+      update(t, dt) { embers.update(t, dt); ash.update(t, dt); lavaTex.offset.x += dt * 0.02; lavaTex.offset.y += dt * 0.013; flickerFx(t, 4); },
+    };
+  },
+};
+
+const ENVS = {};
+let currentEnv = null;
+function getEnv(id) {
+  if (!ENVS[id]) {
+    const g = new THREE.Group();
+    g.visible = false;
+    scene.add(g);
+    const api = BUILDERS[id](g) || {};
+    api.group = g;
+    ENVS[id] = api;
+  }
+  return ENVS[id];
+}
+
+/* ---------- 16. Switching game mode: restyle everything ---------- */
+const COLOR_CSS = { you: '#FF2E97', cpu: '#18E6FF' };   // the two team colours as CSS strings (used by banners and the win screen)
+
+function applyTheme(id) {
+  if (!THEMES[id]) id = 'neon';
+  const th = THEMES[id];
+  theme = th; currentThemeId = id;
+  Object.assign(PHYS, th.phys);
+
+  // Page colours and fonts (the whole UI reads these CSS variables)
+  const root = document.documentElement.style;
+  root.setProperty('--you', hex(th.you));   root.setProperty('--cpu', hex(th.cpu));
+  root.setProperty('--bg', hex(th.bg));     root.setProperty('--panel', th.ui.panel);
+  root.setProperty('--panel-solid', th.ui.solid); root.setProperty('--line', th.ui.line);
+  root.setProperty('--text', th.ui.text);   root.setProperty('--muted', th.ui.muted);
+  root.setProperty('--display', th.ui.display);
+  COLOR_CSS.you = hex(th.you); COLOR_CSS.cpu = hex(th.cpu);
+
+  // Scene colours, fog and lights
+  scene.background.set(th.bg);
+  scene.fog.color.set(th.fog);
+  resize();                                              // also recomputes the fog distances
+  ambient.color.set(th.light.amb); ambient.intensity = th.light.ambI;
+  youLight.color.set(th.you); youLight.intensity = th.light.teamI;
+  cpuLight.color.set(th.cpu); cpuLight.intensity = th.light.teamI;
+  scene.environment = getEnvMap(id);                     // reflections
+
+  // The table: picture, shininess, rails, markings, goals
+  tableBody.material.color.set(th.surfaceBody);
+  const tm = tableTop.material;
+  tm.map = surfaceTexture(id); tm.roughness = th.table.rough; tm.metalness = th.table.metal; tm.envMapIntensity = th.table.env;
+  tm.needsUpdate = true;
+  railBaseMat.color.set(th.rail.color); railBaseMat.roughness = th.rail.rough; railBaseMat.metalness = th.rail.metal; railBaseMat.envMapIntensity = 0.6;
+  for (const r of rails) {
+    const c = r.team === 'you' ? th.you : th.cpu;
+    r.tube.material.color.set(c); r.halo.material.color.set(c);
+    r.halo.material.opacity = th.rail.halo; r.flash = 0;
+  }
+  marks.line.material.color.set(th.mark.color);   marks.line.material.opacity = th.mark.opacity;
+  marks.circle.material.color.set(th.mark.color); marks.circle.material.opacity = th.mark.opacity;
+  marks.creaseNear.material.color.set(th.you);    marks.creaseFar.material.color.set(th.cpu);
+  for (const team of ['you', 'cpu']) {
+    const c = team === 'you' ? th.you : th.cpu;
+    goals[team].line.material.color.set(c); goals[team].glow.material.color.set(c); goals[team].pulse = 0;
+  }
+
+  // Paddles and puck
+  stylePaddle(paddle, th.you, th.paddle);
+  stylePaddle(cpu, th.cpu, th.paddle);
+  const pm = puckBody.material, pl = th.puckLook;
+  pm.color.set(th.puck); pm.emissive.set(th.puck); pm.emissiveIntensity = pl.emis; pm.roughness = pl.rough; pm.metalness = pl.metal;
+  puckMark.material.color.set(pl.mark);
+  puckRing.material.color.set(th.puck);
+  puckGlow.material.color.set(th.puck);
+  if (typeof trailMeshes !== 'undefined') trailMeshes.forEach(m => m.material.color.set(th.puck));
+
+  // Post-processing look
+  bloom.strength = th.bloom[0]; bloom.radius = th.bloom[1]; bloom.threshold = th.bloom[2];
+  const gu = gradePass.uniforms;
+  gu.uVig.value = th.grade.vig; gu.uGrain.value = th.grade.grain; gu.uAb.value = th.grade.ab; gu.uTint.value.set(...th.grade.tint);
+
+  // Scenery
+  Object.values(ENVS).forEach(e => { e.group.visible = false; });
+  fxLights.forEach(l => { l.intensity = 0; l.userData.base = 0; });
+  currentEnv = getEnv(id);
+  currentEnv.group.visible = true;
+  if (currentEnv.activate) currentEnv.activate();
+
+  // Menu bits
+  el('modeName').textContent = th.name;
+  document.querySelectorAll('#modeGrid .card').forEach(c => {
+    const on = c.dataset.mode === id;
+    c.classList.toggle('current', on); c.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  try { localStorage.setItem('neonAirHockeyMode', id); } catch (e) {}
+}
+
+/* ---------- 17. Puck physics ---------- */
+// The puck's state: position, velocity and SPIN on the table (x, z only)
+const puckPos = { x: 0, z: 0 };
+const puckVel = { x: 0, z: 0 };
+let puckSpin = 0;                  // how fast it spins (radians per second)
+
+const STEP = 1 / 480;              // the physics always advances in tiny steps of this size (a fixed time step)
+const MAX_PADDLE_SPEED = 45;       // the paddle can't teleport across the table
+const PAD_IMPULSE_CAP  = 40;       // and a paddle never hits harder than this, however fast it moves
+
+function resetPuck() {
+  puckPos.x = 0; puckPos.z = 0;
+  puckVel.x = 0; puckVel.z = 0;
+  puckSpin = 0;
+}
+resetPuck();
+
+let hitNx = 0, hitNz = 0;          // the direction of the last bounce (effects use it to spray sparks away from the wall)
+
+// Bounce the puck off a surface.
+//   (nx, nz) points from the surface toward the puck. (ovx, ovz) is how fast the surface itself is moving.
+//   e = bounciness. mu = grip: when the puck scrapes along the surface, friction slows its sideways
+//   slide and makes it SPIN, and spin changes how it bounces off the next wall.
+// Returns how hard the hit was (0 if the puck was already moving away).
+function bounceOff(nx, nz, ovx, ovz, e, mu) {
+  const rvx = puckVel.x - ovx, rvz = puckVel.z - ovz;
+  const vn = rvx * nx + rvz * nz;                       // speed toward the surface (negative = moving into it)
+  if (vn >= 0) return 0;
+  const ee = -vn < 0.6 ? 0 : e;                         // very gentle touches don't bounce (stops jitter)
+  const jn = -(1 + ee) * vn;                            // the push away from the surface
+  puckVel.x += jn * nx; puckVel.z += jn * nz;
+
+  // Friction along the surface (a spinning disc: the contact point moves at slide speed + spin * radius)
+  const tx = -nz, tz = nx;
+  const slip = rvx * tx + rvz * tz + puckSpin * PUCK_R;
+  const jt = clamp(-slip / 3, -mu * jn, mu * jn);       // 1/3 because a solid disc also has to change its spin
+  puckVel.x += jt * tx; puckVel.z += jt * tz;
+  puckSpin += 2 * jt / PUCK_R;
+
+  hitNx = nx; hitNz = nz;
+  return -vn;
+}
+
+const railColor = z => (z < 0 ? theme.cpu : theme.you);
+
+// Bounce the puck off the walls and the goal edges
+function collideWalls() {
+  // Side walls (narrower inside the goal pocket)
+  const inSlot = Math.abs(puckPos.z) > TABLE_L / 2;
+  const limitX = (inSlot ? GOAL_W / 2 : TABLE_W / 2) - PUCK_R;
+  if (Math.abs(puckPos.x) > limitX) {
+    const s = Math.sign(puckPos.x);
+    puckPos.x = s * limitX;
+    const sp = bounceOff(-s, 0, 0, 0, PHYS.wallE, PHYS.wallMu);
+    if (sp) addImpact('wall', puckPos.x, puckPos.z, sp, railColor(puckPos.z));
+  }
+
+  // End walls: e = +1 is your end, e = -1 is the computer's end
+  for (const e of [1, -1]) {
+    const d = e * puckPos.z;                 // how far toward this end
+
+    if (d > TABLE_L / 2) {
+      // Inside the goal pocket: bounce off the back wall
+      const back = TABLE_L / 2 + SLOT_DEPTH - PUCK_R;
+      if (d > back) {
+        puckPos.z = e * back;
+        const sp = bounceOff(0, -e, 0, 0, PHYS.wallE, PHYS.wallMu);
+        if (sp) addImpact('wall', puckPos.x, puckPos.z, sp, e < 0 ? theme.cpu : theme.you);
+      }
+    } else if (d + PUCK_R > TABLE_L / 2) {
+      if (Math.abs(puckPos.x) >= GOAL_W / 2) {
+        // Hitting the solid part of the end wall
+        puckPos.z = e * (TABLE_L / 2 - PUCK_R);
+        const sp = bounceOff(0, -e, 0, 0, PHYS.wallE, PHYS.wallMu);
+        if (sp) addImpact('wall', puckPos.x, puckPos.z, sp, e < 0 ? theme.cpu : theme.you);
+      } else {
+        // In front of the goal opening: it can only hit the sharp corner of the wall
+        const cx = Math.sign(puckPos.x || 1) * GOAL_W / 2;
+        const cz = e * TABLE_L / 2;
+        const dx = puckPos.x - cx, dz = puckPos.z - cz;
+        const dist = Math.hypot(dx, dz);
+        if (dist < PUCK_R && dist > 0) {
+          const nx = dx / dist, nz = dz / dist;
+          puckPos.x = cx + nx * PUCK_R;
+          puckPos.z = cz + nz * PUCK_R;
+          const sp = bounceOff(nx, nz, 0, 0, PHYS.wallE, PHYS.wallMu);
+          if (sp) addImpact('wall', puckPos.x, puckPos.z, sp, e < 0 ? theme.cpu : theme.you);
+        }
+      }
+    }
+  }
+}
+
+// Push the puck away from a paddle (paddles are heavy, so they win)
+function collidePaddle(pad, paddleVx, paddleVz) {
+  const dx = puckPos.x - pad.position.x;
+  const dz = puckPos.z - pad.position.z;
+  const minDist = PADDLE_R + PUCK_R;
+  const dist = Math.hypot(dx, dz);
+  if (dist >= minDist) return;
+
+  // Direction from the paddle to the puck (if exactly on top, push toward the middle)
+  const nx = dist > 0 ? dx / dist : 0;
+  const nz = dist > 0 ? dz / dist : -Math.sign(pad.position.z);
+
+  // Move the puck out so they just touch
+  puckPos.x = pad.position.x + nx * minDist;
+  puckPos.z = pad.position.z + nz * minDist;
+
+  // Limit how hard a paddle can hit, then bounce using the speed relative to the moving paddle
+  const ps = Math.hypot(paddleVx, paddleVz);
+  if (ps > PAD_IMPULSE_CAP) { paddleVx *= PAD_IMPULSE_CAP / ps; paddleVz *= PAD_IMPULSE_CAP / ps; }
+  const sp = bounceOff(nx, nz, paddleVx, paddleVz, PHYS.paddleE, PHYS.paddleMu);
+  if (sp) {
+    addImpact('paddle', puckPos.x, puckPos.z, sp, pad === paddle ? theme.you : theme.cpu);
+    pad.userData.kick = Math.min(1, sp / 18);                     // makes the paddle squash a little
+  }
+}
+
+/* ---------- 18. Effects: sounds, sparks, trail, rail flashes, shockwaves ---------- */
+
+/* ----- Sound (made live by the browser's built-in synth, so no files are needed) ----- */
+let audioCtx = null, masterGain = null, noiseBuffer = null;
+let muted = false;
+try { muted = localStorage.getItem('neonAirHockeyMuted') === '1'; } catch (e) {}
+
+// Browsers only allow sound after you click or touch the page, so we start it then
+function unlockAudio() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    audioCtx = new AC();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = 0.6;
+    masterGain.connect(audioCtx.destination);
+    noiseBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate, audioCtx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+['pointerdown', 'touchend', 'keydown', 'click'].forEach(ev => window.addEventListener(ev, unlockAudio, true));
+
+function soundReady() { return !muted && audioCtx && audioCtx.state === 'running'; }
+
+// One beep that slides from freq to endFreq
+function tone(freq, endFreq, dur, type, vol, delay = 0) {
+  if (!soundReady()) return;
+  const t0 = audioCtx.currentTime + delay;
+  const osc = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  if (endFreq !== freq) osc.frequency.exponentialRampToValueAtTime(Math.max(endFreq, 20), t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(vol, t0 + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(g); g.connect(masterGain);
+  osc.start(t0); osc.stop(t0 + dur + 0.03);
+}
+
+// A short burst of filtered noise (the "click" of a hit)
+function noiseHit(dur, vol, freq, delay = 0) {
+  if (!soundReady()) return;
+  const t0 = audioCtx.currentTime + delay;
+  const src = audioCtx.createBufferSource();
+  src.buffer = noiseBuffer;
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = 'bandpass'; filter.frequency.value = freq; filter.Q.value = 0.8;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(vol, t0);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(filter); filter.connect(g); g.connect(masterGain);
+  src.start(t0, Math.random() * 0.5); src.stop(t0 + dur + 0.03);
+}
+
+// Every mode has its own sound: pitch, wave shape and victory tune (see "snd" in THEMES)
+const SFX = {
+  paddle(s) { const n = theme.snd, p = n.pitch; tone((260 + 220 * s) * p, 90 * p, 0.13, n.pT, 0.3 + 0.25 * s); noiseHit(0.05, 0.15 + 0.25 * s, n.nP); },
+  wall(s)   { const n = theme.snd, p = n.pitch; tone((430 + 150 * s) * p, 210 * p, 0.07, n.wT, 0.07 + 0.08 * s); noiseHit(0.03, 0.08, n.nW); },
+  serve()   { const p = theme.snd.pitch; tone(300 * p, 720 * p, 0.14, 'sine', 0.2); },
+  goalYou() { const n = theme.snd; n.you.forEach((f, i) => tone(f, f, 0.2, n.gT, 0.25, i * 0.09)); tone(110 * n.pitch, 40, 0.6, 'sine', 0.55); },
+  goalCpu() { const n = theme.snd; n.cpu.forEach((f, i) => tone(f, f, 0.22, n.lT, 0.12, i * 0.1)); tone(90 * n.pitch, 35, 0.7, 'sine', 0.55); },
+  win()     { const n = theme.snd; [...n.you, n.you[3] * 1.25].forEach((f, i) => tone(f, f, 0.3, n.gT, 0.27, i * 0.11)); },
+  lose()    { const n = theme.snd; n.cpu.forEach((f, i) => tone(f, f * 0.97, 0.3, n.lT, 0.12, i * 0.16)); },
+  mode()    { const p = theme.snd.pitch; tone(160 * p, 900 * p, 0.28, 'sine', 0.14); noiseHit(0.25, 0.12, 2000 * p); },
+  hover()   { tone(1400, 1400, 0.03, 'square', 0.035); },
+  click()   { tone(700, 1100, 0.07, 'square', 0.08); },
+};
+
+// Sound button + little sounds on the other buttons
+const muteBtn = el('mute');
+muteBtn.classList.toggle('off', muted);
+muteBtn.addEventListener('click', () => {
+  muted = !muted;
+  muteBtn.classList.toggle('off', muted);
+  try { localStorage.setItem('neonAirHockeyMuted', muted ? '1' : '0'); } catch (e) {}
+  SFX.click();
+});
+muteBtn.addEventListener('pointerdown', e => e.stopPropagation());
+muteBtn.addEventListener('pointermove', e => e.stopPropagation());
+document.querySelectorAll('#ui button, #rematch, #modeBtn').forEach(b => {
+  b.addEventListener('mouseenter', () => SFX.hover());
+  b.addEventListener('click', () => SFX.click());
+});
+['modeBtn'].forEach(id => {
+  el(id).addEventListener('pointerdown', e => e.stopPropagation());
+  el(id).addEventListener('pointermove', e => e.stopPropagation());
+});
+
+/* ----- Impacts: the physics reports hits here, and the effects react to them ----- */
+const impacts = [];
+const lastImpact = { wall: -1, paddle: -1 };
+let simTime = 0;
+
+function addImpact(kind, x, z, speed, color) {
+  if (speed < 2) return;                                   // ignore tiny touches
+  if (simTime - lastImpact[kind] < 0.05) return;           // and don't repeat too quickly
+  lastImpact[kind] = simTime;
+  impacts.push({ kind, x, z, speed, color, nx: hitNx, nz: hitNz });
+}
+
+/* ----- Sparks: a pool of tiny glowing dots ----- */
+const MAX_SPARKS = 600;
+const sparkPos  = new Float32Array(MAX_SPARKS * 3);
+const sparkCol  = new Float32Array(MAX_SPARKS * 3);
+const sparkVel  = new Float32Array(MAX_SPARKS * 3);
+const sparkBase = new Float32Array(MAX_SPARKS * 3);
+const sparkLife = new Float32Array(MAX_SPARKS);
+const sparkMax  = new Float32Array(MAX_SPARKS).fill(1);
+sparkPos.fill(-100);
+let sparkNext = 0;
+
+const sparkGeo = new THREE.BufferGeometry();
+sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
+const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({
+  size: 0.35, map: dotTex, vertexColors: true, transparent: true,
+  blending: THREE.AdditiveBlending, depthWrite: false
+}));
+sparks.frustumCulled = false;
+scene.add(sparks);
+
+const tmpColor = new THREE.Color();
+// bx, bz: a push in one direction (so sparks fly away from the wall or paddle that was hit)
+function emitSparks(x, z, color, count, speed, y = 0.2, bx = 0, bz = 0) {
+  tmpColor.set(color);
+  for (let n = 0; n < count; n++) {
+    const i = sparkNext; sparkNext = (sparkNext + 1) % MAX_SPARKS;
+    const a = Math.random() * Math.PI * 2;
+    const v = speed * (0.35 + Math.random() * 0.8);
+    sparkPos[i * 3]     = x;
+    sparkPos[i * 3 + 1] = y;
+    sparkPos[i * 3 + 2] = z;
+    sparkVel[i * 3]     = Math.cos(a) * v + bx * speed * 0.8;
+    sparkVel[i * 3 + 1] = 1.5 + Math.random() * speed * 0.5;
+    sparkVel[i * 3 + 2] = Math.sin(a) * v + bz * speed * 0.8;
+    sparkBase[i * 3] = tmpColor.r; sparkBase[i * 3 + 1] = tmpColor.g; sparkBase[i * 3 + 2] = tmpColor.b;
+    sparkMax[i] = sparkLife[i] = 0.35 + Math.random() * 0.5;
+  }
+}
+
+function updateSparks(dt) {
+  const grav = currentThemeId === 'space' ? 2.5 : 12;       // sparks float in space
+  for (let i = 0; i < MAX_SPARKS; i++) {
+    if (sparkLife[i] <= 0) continue;
+    sparkLife[i] -= dt;
+    const k = Math.max(0, sparkLife[i] / sparkMax[i]);        // 1 -> 0 as it fades
+    if (sparkLife[i] <= 0) {
+      sparkPos[i * 3 + 1] = -100;
+      sparkCol[i * 3] = sparkCol[i * 3 + 1] = sparkCol[i * 3 + 2] = 0;
+      continue;
+    }
+    sparkVel[i * 3 + 1] -= grav * dt;
+    sparkPos[i * 3]     += sparkVel[i * 3] * dt;
+    sparkPos[i * 3 + 1] += sparkVel[i * 3 + 1] * dt;
+    sparkPos[i * 3 + 2] += sparkVel[i * 3 + 2] * dt;
+    if (sparkPos[i * 3 + 1] < 0.03) {                          // bounce on the table
+      sparkPos[i * 3 + 1] = 0.03;
+      sparkVel[i * 3 + 1] *= -0.4;
+      sparkVel[i * 3] *= 0.7; sparkVel[i * 3 + 2] *= 0.7;
+    }
+    sparkCol[i * 3]     = sparkBase[i * 3] * k;
+    sparkCol[i * 3 + 1] = sparkBase[i * 3 + 1] * k;
+    sparkCol[i * 3 + 2] = sparkBase[i * 3 + 2] * k;
+  }
+  sparkGeo.attributes.position.needsUpdate = true;
+  sparkGeo.attributes.color.needsUpdate = true;
+}
+
+/* ----- Puck trail: ghost copies of the puck that fade out behind it ----- */
+const TRAIL_N = 22;
+const trailMeshes = [];
+const trailHistory = [];      // newest first: {x, z}
+let trailTimer = 0;
+for (let i = 0; i < TRAIL_N; i++) {
+  const m = new THREE.Mesh(
+    new THREE.CircleGeometry(PUCK_R * 0.95, 20),
+    new THREE.MeshBasicMaterial({ color: 0xFFE14D, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })
+  );
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.03;
+  m.visible = false;
+  scene.add(m);
+  trailMeshes.push(m);
+}
+
+function updateTrail(dt) {
+  const speed = Math.hypot(puckVel.x, puckVel.z);
+  if (state === 'serve' || state === 'over') trailHistory.length = 0;   // no trail across a teleport
+
+  trailTimer += dt;
+  if (trailTimer >= 0.016) {
+    trailTimer = 0;
+    if (state === 'playing' || state === 'goal') {
+      trailHistory.unshift({ x: puckPos.x, z: puckPos.z });
+      if (trailHistory.length > TRAIL_N) trailHistory.pop();
+    }
+  }
+
+  const fast = clamp((speed - 2) / 12, 0, 1);                            // faster puck = brighter trail
+  for (let i = 0; i < TRAIL_N; i++) {
+    const m = trailMeshes[i], p = trailHistory[i];
+    if (!p || fast <= 0) { m.visible = false; continue; }
+    const k = 1 - i / TRAIL_N;
+    m.visible = true;
+    m.position.x = p.x; m.position.z = p.z;
+    m.scale.setScalar(0.45 + 0.55 * k);
+    m.material.opacity = 0.4 * k * k * fast;
+  }
+}
+
+/* ----- Shockwave rings: a ring of light that expands from a hard hit, a serve or a goal ----- */
+const rings = [];
+let ringNext = 0;
+for (let i = 0; i < 8; i++) {
+  const r = new THREE.Mesh(new THREE.RingGeometry(0.88, 1, 56),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  r.rotation.x = -Math.PI / 2; r.position.y = 0.03; r.visible = false;
+  r.userData = { t: 1, life: 0.5, size: 2 };
+  scene.add(r);
+  rings.push(r);
+}
+function spawnRing(x, z, color, size, life = 0.5) {
+  const r = rings[ringNext++ % rings.length];
+  r.position.x = x; r.position.z = z; r.material.color.set(color);
+  r.userData = { t: 0, life, size };
+  r.visible = true;
+}
+function updateRings(dt) {
+  for (const r of rings) {
+    if (!r.visible) continue;
+    const u = r.userData;
+    u.t += dt;
+    const k = u.t / u.life;
+    if (k >= 1) { r.visible = false; continue; }
+    r.scale.setScalar(0.3 + u.size * (1 - Math.pow(1 - k, 3)));
+    r.material.opacity = (1 - k) * 0.85;
+  }
+}
+
+/* ----- Rail flashes: the rail you hit lights up ----- */
+function flashRail(x, z, s) {
+  let best = null, bestD = 1e9;
+  for (const r of rails) {
+    const dx = Math.max(Math.abs(x - r.cx) - r.w / 2, 0), dz = Math.max(Math.abs(z - r.cz) - r.d / 2, 0);
+    const d = Math.hypot(dx, dz);
+    if (d < bestD) { bestD = d; best = r; }
+  }
+  if (best) best.flash = Math.max(best.flash, 0.5 + 0.5 * s);
+}
+const whiteC = new THREE.Color(0xffffff), flashC = new THREE.Color();
+function updateRails(dt) {
+  for (const r of rails) {
+    r.flash = Math.max(0, r.flash - dt * 3.5);
+    r.halo.material.opacity = theme.rail.halo + r.flash * 0.45;
+    flashC.set(r.team === 'you' ? theme.you : theme.cpu).lerp(whiteC, r.flash * 0.75);
+    r.tube.material.color.copy(flashC);
+  }
+  for (const team of ['you', 'cpu']) {
+    const gl = goals[team];
+    gl.pulse = Math.max(0, gl.pulse - dt * 1.1);
+    gl.glow.material.opacity = 0.18 + gl.pulse * 0.7;
+  }
+}
+
+/* ----- Called once per frame: reacts to hits and animates all the effects ----- */
+function updateEffects(dt, t = performance.now() / 1000) {
+  while (impacts.length) {
+    const im = impacts.shift();
+    const s = clamp(im.speed / 25, 0, 1);
+    if (im.kind === 'paddle') {
+      emitSparks(im.x, im.z, im.color, Math.round(8 + 22 * s), 3 + 8 * s, 0.2, im.nx, im.nz);
+      emitSparks(im.x, im.z, theme.puck, Math.round(3 + 6 * s), 2 + 4 * s, 0.2, im.nx, im.nz);
+      if (im.speed > 7) spawnRing(im.x, im.z, im.color, 1.2 + 2.2 * s, 0.4);
+      SFX.paddle(s);
+      if (im.speed > 12) shake = Math.max(shake, Math.min(0.35, im.speed / 80));   // hard hits shake the screen
+    } else {
+      emitSparks(im.x, im.z, im.color, Math.round(5 + 14 * s), 2 + 6 * s, 0.2, im.nx, im.nz);
+      flashRail(im.x, im.z, s);
+      SFX.wall(s);
+      if (im.speed > 16) shake = Math.max(shake, 0.12);
+    }
+  }
+  updateSparks(dt);
+  updateTrail(dt);
+  updateRings(dt);
+  updateRails(dt);
+  if (currentEnv && currentEnv.update) currentEnv.update(t, dt);
+}
+
+/* ---------- 19. Game flow: score, goals, serves, first to 7 ---------- */
+const WIN_SCORE = 7;
+const score = { you: 0, cpu: 0 };
+document.getElementById('firstTo').textContent = 'FIRST TO ' + WIN_SCORE;   // keeps the score bar in step with WIN_SCORE
+
+// state is one of:
+//   'serve'   - the puck is popping in (frozen) for a moment
+//   'playing' - normal play
+//   'goal'    - someone just scored (GOAL! banner, slow motion)
+//   'over'    - the match is finished (win screen)
+let state = 'serve';
+let stateTimer = 0;
+let lastScorer = 'you';
+let shake = 0;
+let fovPunch = 0;
+
+const scoreEls = { you: el('scoreYou'), cpu: el('scoreCpu') };
+
+// Restart a CSS animation on an element
+function replay(node, cls) {
+  node.classList.remove(cls);
+  void node.offsetWidth;          // forces the browser to notice the change
+  node.classList.add(cls);
+}
+
+function drawScore(who, animate) {
+  scoreEls[who].textContent = score[who];
+  if (animate) replay(scoreEls[who], 'pop');
+}
+
+let idleTime = 0;   // how long the puck has been sitting still
+
+// Put the puck on one side, still, and let it pop in. "to" is who gets to serve it.
+function startServe(to) {
+  resetPuck();
+  puckPos.z = to === 'you' ? TABLE_L / 4 : -TABLE_L / 4;
+  // Never pop up underneath your own paddle (it would jump out when play starts)
+  if (to === 'you' && Math.hypot(puckPos.x - paddle.position.x, puckPos.z - paddle.position.z) < PADDLE_R + PUCK_R + 1) {
+    puckPos.x = clamp(paddle.position.x > 0 ? paddle.position.x - 3 : paddle.position.x + 3, -3.5, 3.5);
+  }
+  idleTime = 0;
+  state = 'serve';
+  stateTimer = 0.9;
+  spawnRing(puckPos.x, puckPos.z, theme.puck, 2.6, 0.7);
+  SFX.serve();
+}
+
+function scoreGoal(who) {
+  score[who]++;
+  drawScore(who, true);
+  lastScorer = who;
+  state = 'goal';
+  stateTimer = 1.4;
+  shake = 1;
+  fovPunch = 1;
+
+  // Big burst of sparks and rings at the goal, the goal lights up, plus the goal sound
+  const gz = who === 'you' ? -TABLE_L / 2 - 0.3 : TABLE_L / 2 + 0.3;
+  const c = who === 'you' ? theme.you : theme.cpu;
+  emitSparks(0, gz, c, 140, 9, 0.4, 0, -Math.sign(gz) * 0.8);
+  emitSparks(0, gz, theme.puck, 60, 6, 0.4, 0, -Math.sign(gz) * 0.8);
+  spawnRing(0, gz - Math.sign(gz) * 0.8, c, 5, 0.8);
+  spawnRing(0, gz - Math.sign(gz) * 0.8, theme.puck, 3, 0.6);
+  goals[who === 'you' ? 'cpu' : 'you'].pulse = 1;
+  if (who === 'you') SFX.goalYou(); else SFX.goalCpu();
+
+  const css = COLOR_CSS[who];
+  const flash = el('flash'), banner = el('banner');
+  flash.style.setProperty('--c', css);
+  banner.style.setProperty('--c', css);
+  banner.textContent = who === 'you' ? 'GOAL!' : 'CPU SCORES';
+  replay(flash, 'go');
+  replay(banner, 'go');
+}
+
+function showWin(who) {
+  state = 'over';
+  el('win').style.setProperty('--c', COLOR_CSS[who]);
+  el('winTitle').textContent = who === 'you' ? 'YOU WIN' : 'CPU WINS';
+  el('winScore').innerHTML = '<span class="y">' + score.you + '</span> &mdash; <span class="c">' + score.cpu + '</span>';
+  el('win').inert = false;                     // make it reachable again
+  el('win').classList.remove('hidden');
+  el('rematch').focus();                       // so pressing Enter or Space starts a rematch
+  if (who === 'you') SFX.win(); else SFX.lose();
+}
+
+function newMatch() {
+  score.you = 0; score.cpu = 0;
+  drawScore('you', false); drawScore('cpu', false);
+  el('win').classList.add('hidden');
+  el('win').inert = true;                      // hidden = can't be focused or clicked, even during the fade-out
+  el('rematch').blur();
+  el('banner').classList.remove('go');
+  startServe(Math.random() < 0.5 ? 'you' : 'cpu');
+}
+
+// Timers for serve and goal pauses (called once per frame)
+function updateFlow(dt) {
+  if (state === 'serve') {
+    stateTimer -= dt;
+    if (stateTimer <= 0) state = 'playing';
+  } else if (state === 'goal') {
+    stateTimer -= dt;
+    if (stateTimer <= 0) {
+      if (score[lastScorer] >= WIN_SCORE) showWin(lastScorer);
+      else startServe(lastScorer === 'you' ? 'cpu' : 'you');   // the player who conceded serves
+    }
+  }
+}
+
+el('rematch').addEventListener('click', newMatch);
+// Clicks on the win screen must not move your paddle
+el('win').addEventListener('pointerdown', e => e.stopPropagation());
+el('win').addEventListener('pointermove', e => e.stopPropagation());
+
+/* ---------- 20. The computer opponent ---------- */
+// Each difficulty is just a set of numbers:
+//   speed      = how fast the paddle can move (units per second)
+//   react      = seconds between decisions (bigger = slower to react)
+//   noise      = how inaccurate its aim and positioning are
+//   attackLine = it goes on the attack when the puck is further than this toward its side
+//   calm       = it only attacks pucks slower than this (faster ones it blocks instead)
+//   predict    = 0..1, how well it predicts where the puck will arrive
+const LEVELS = {
+  easy:   { speed: 9,  react: 0.30, noise: 1.6,  attackLine: -1.5, calm: 6,  predict: 0.0 },
+  normal: { speed: 17, react: 0.12, noise: 0.7,  attackLine: -1.0, calm: 12, predict: 0.7 },
+  hard:   { speed: 28, react: 0.04, noise: 0.15, attackLine: -0.3, calm: 30, predict: 1.0 },
+};
+let level = LEVELS.normal;
+
+const TOUCH      = PADDLE_R + PUCK_R;                 // distance when paddle and puck touch
+const X_LIMIT    = TABLE_W / 2 - PADDLE_R;
+const CPU_MIN_Z  = -TABLE_L / 2 + PADDLE_R;           // closest to its own goal
+const CPU_MAX_Z  = -PADDLE_R - 0.1;                   // it must stay on its own half
+const CPU_HOME   = { x: 0, z: -TABLE_L / 2 + 2.4 };   // where it waits to defend
+
+cpu.position.set(CPU_HOME.x, 0, CPU_HOME.z);
+
+// The computer's "brain": where it wants to go, and what mode it is in
+const ai = { x: CPU_HOME.x, z: CPU_HOME.z, strike: false, timer: 0, retreat: 0, jam: 0 };
+const cpuVel = { x: 0, z: 0 };                        // how fast the paddle is moving (for hits)
+
+// Fold an x position back into the table, as if it bounced off the side walls
+function foldX(x) {
+  const lim = TABLE_W / 2 - PUCK_R;
+  const period = 4 * lim;
+  let m = (((x + lim) % period) + period) % period;
+  if (m > 2 * lim) m = period - m;
+  return m - lim;
+}
+
+// Walk from "from" to "to" but go AROUND the puck instead of through it
+function steerAround(from, to, clear) {
+  const ux = to.x - from.x, uz = to.z - from.z;
+  const len = Math.hypot(ux, uz);
+  if (len < 1e-4) return to;
+  const nx = ux / len, nz = uz / len;
+
+  // Closest point on our path to the puck
+  const t = clamp((puckPos.x - from.x) * nx + (puckPos.z - from.z) * nz, 0, len);
+  const qx = from.x + nx * t, qz = from.z + nz * t;
+  if (Math.hypot(puckPos.x - qx, puckPos.z - qz) >= clear) return to;   // path is clear
+
+  // The puck is in the way: pick the side of it we are NOT on, and aim for a point beside it
+  const px = -nz, pz = nx;                                  // sideways direction
+  const cross = (puckPos.x - from.x) * px + (puckPos.z - from.z) * pz;
+  let side = cross > 0 ? -1 : 1;
+  if (Math.abs(cross) < 0.05) side = puckPos.x * px > 0 ? -1 : 1;   // puck dead ahead: go toward the middle
+  // Put the waypoint a bit further out, and widen it until the walk TO the waypoint is clear too
+  let wx = 0, wz = 0;
+  for (let extra = 0.6; extra <= 1.8; extra += 0.6) {
+    wx = puckPos.x + side * px * (clear + extra);
+    wz = puckPos.z + side * pz * (clear + extra);
+    if (Math.abs(wx) > X_LIMIT) {                            // no room on that side: use the other
+      side = -side;
+      wx = puckPos.x + side * px * (clear + extra);
+      wz = puckPos.z + side * pz * (clear + extra);
+    }
+    wx = clamp(wx, -X_LIMIT, X_LIMIT);
+    wz = clamp(wz, CPU_MIN_Z, CPU_MAX_Z);
+    // is the path from us to the waypoint clear of the puck?
+    const sx2 = wx - from.x, sz2 = wz - from.z, sl = Math.hypot(sx2, sz2) || 1;
+    const tt = clamp((puckPos.x - from.x) * sx2 / sl + (puckPos.z - from.z) * sz2 / sl, 0, sl);
+    const d2 = Math.hypot(puckPos.x - (from.x + sx2 / sl * tt), puckPos.z - (from.z + sz2 / sl * tt));
+    if (d2 >= clear - 0.1) break;
+  }
+  return { x: wx, z: wz };
+}
+
+// The computer decides what to do (called a few times per second)
+function aiThink() {
+  const cfg = level;
+  const cp = cpu.position;
+  const px = puckPos.x, pz = puckPos.z;
+  const vx = puckVel.x, vz = puckVel.z;
+  const speed = Math.hypot(vx, vz);
+  ai.strike = false;
+
+  let goal;   // where the paddle wants to go
+
+  if (state !== 'playing') {
+    // Between points: go back and wait in front of the goal
+    goal = { x: CPU_HOME.x, z: CPU_HOME.z };
+
+  } else if (ai.retreat > 0) {
+    // JAMMED against the puck: back off to the open side so we never get stuck
+    goal = { x: px > 0 ? px - 3 : px + 3, z: (CPU_HOME.z + CPU_MAX_Z) / 2 };
+
+  } else {
+    const onMySide   = pz < cfg.attackLine || (speed < 0.5 && pz < -0.5);
+    const comingFast = vz < -1 && speed > cfg.calm;
+
+    if (onMySide && !comingFast) {
+      // ---- ATTACK: get behind the puck, then hit it toward the player's goal ----
+      const aimX = clamp(-px * 0.4 + (Math.random() - 0.5) * 2 * cfg.noise, -GOAL_W / 2 + 0.6, GOAL_W / 2 - 0.6);
+      // Pick a hitting direction we can actually stand behind. If the puck is near a side wall,
+      // aim more straight ahead. If it hugs our end wall, hit it from the side instead.
+      let dx = 0, dz = 1, trapped = true;
+      for (const f of [1, 0.6, 0.3, 0]) {
+        let ddx = (aimX - px) * f, ddz = TABLE_L / 2 - pz;
+        const dl = Math.hypot(ddx, ddz); ddx /= dl; ddz /= dl;
+        const sx = px - ddx * (TOUCH + 0.9), sz = pz - ddz * (TOUCH + 0.9);
+        if (Math.abs(sx) <= X_LIMIT + 0.25 && sz >= CPU_MIN_Z) { dx = ddx; dz = ddz; trapped = false; break; }
+      }
+      if (trapped) {
+        let sx = px > 0 ? -1 : 1;                           // push it toward the middle
+        if (Math.abs(px - sx * 1.6) > X_LIMIT) sx = -sx;
+        dx = sx; dz = 0.3;
+        const dl = Math.hypot(dx, dz); dx /= dl; dz /= dl;
+      }
+
+      // Are we lined up behind the puck?
+      const relX = cp.x - px, relZ = cp.z - pz;
+      const along   = relX * dx + relZ * dz;                 // negative = behind the puck
+      const lateral = relX * dz - relZ * dx;                 // sideways error
+      const lined = along < -(TOUCH - 0.3) && Math.abs(lateral) < (trapped ? 0.9 : 0.65)
+                    && (!trapped || relZ < -0.1);   // side-hits only from a spot nearer our goal than the puck
+
+      if (lined) {
+        // Drive through the puck
+        goal = { x: px + vx * 0.05 + dx * 1.0, z: pz + vz * 0.05 + dz * 1.0 };
+        ai.strike = true;
+      } else {
+        // Walk to a spot just behind the puck (going around it if needed)
+        const stage = { x: px - dx * (TOUCH + 0.9), z: pz - dz * (TOUCH + 0.9) };
+        stage.x = clamp(stage.x, -X_LIMIT, X_LIMIT);
+        stage.z = clamp(stage.z, CPU_MIN_Z, CPU_MAX_Z);
+        goal = steerAround({ x: cp.x, z: cp.z }, stage, TOUCH + 0.35);
+      }
+
+    } else {
+      // ---- DEFEND: stand in front of our goal, lined up with where the puck is going ----
+      let tx;
+      if (vz < -0.5) {
+        const t = (CPU_HOME.z - pz) / vz;                    // when will it arrive?
+        tx = px + (foldX(px + vx * t) - px) * cfg.predict;
+      } else {
+        tx = px * 0.7;
+      }
+      tx += (Math.random() - 0.5) * cfg.noise;
+      goal = steerAround({ x: cp.x, z: cp.z }, { x: tx, z: CPU_HOME.z }, TOUCH + 0.35);
+    }
+  }
+
+  ai.x = clamp(goal.x, -X_LIMIT, X_LIMIT);
+  ai.z = clamp(goal.z, CPU_MIN_Z, CPU_MAX_Z);
+}
+
+// Move the computer's paddle (called every physics step)
+function aiMove(h) {
+  if (ai.retreat > 0) ai.retreat -= h;
+
+  ai.timer += h;
+  if (ai.timer >= level.react) { ai.timer = 0; aiThink(); }
+
+  // Ease toward the goal point, limited by the difficulty's top speed.
+  // On slippery ground (small paddleRate) the computer's paddle is slower to respond too, to stay fair.
+  const rs = PHYS.paddleRate / 7.6;
+  const k = 1 - Math.exp(-(ai.strike ? 30 : 12) * rs * h);
+  let mx = (ai.x - cpu.position.x) * k;
+  let mz = (ai.z - cpu.position.z) * k;
+  const maxMove = level.speed * h;
+  const len = Math.hypot(mx, mz);
+  if (len > maxMove) { mx *= maxMove / len; mz *= maxMove / len; }
+
+  const oldX = cpu.position.x, oldZ = cpu.position.z;
+  cpu.position.x = clamp(oldX + mx, -X_LIMIT, X_LIMIT);
+  cpu.position.z = clamp(oldZ + mz, CPU_MIN_Z, CPU_MAX_Z);
+  cpuVel.x = (cpu.position.x - oldX) / h;
+  cpuVel.z = (cpu.position.z - oldZ) / h;
+
+  // Jam detector: touching a puck that isn't going anywhere for a while? Back off and re-plan.
+  const touching = Math.hypot(puckPos.x - cpu.position.x, puckPos.z - cpu.position.z) < TOUCH + 0.15;
+  if (touching && Math.hypot(puckVel.x, puckVel.z) < 1.5) ai.jam += h; else ai.jam = 0;
+  if (ai.jam > 0.7) { ai.jam = 0; ai.retreat = 0.8; aiThink(); }
+}
+
+/* ---------- 21. Menus: difficulty and game modes ---------- */
+const levelButtons = document.querySelectorAll('#levels button');
+let currentLevelName = null;
+function setLevel(name) {
+  if (!LEVELS[name]) name = 'normal';
+  if (name === currentLevelName) return;        // clicking the level you already have must not wipe your match
+  currentLevelName = name;
+  level = LEVELS[name];
+  levelButtons.forEach(b => {
+    const on = b.dataset.level === name;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');   // lets screen readers say which one is on
+  });
+  try { localStorage.setItem('neonAirHockeyLevel', name); } catch (e) {}   // remember it for next visit
+  newMatch();   // changing difficulty starts a fresh match
+}
+levelButtons.forEach(b => b.addEventListener('click', () => setLevel(b.dataset.level)));
+
+// Don't let clicks on the buttons move your paddle
+el('ui').addEventListener('pointerdown', e => e.stopPropagation());
+el('ui').addEventListener('pointermove', e => e.stopPropagation());
+
+// The game-mode menu: one card per mode
+const modeGrid = el('modeGrid');
+THEME_ORDER.forEach(id => {
+  const th = THEMES[id];
+  const b = document.createElement('button');
+  b.className = 'card'; b.dataset.mode = id; b.type = 'button';
+  b.style.setProperty('--c1', hex(th.you)); b.style.setProperty('--c2', hex(th.cpu));
+  b.style.setProperty('--c3', hex(th.puck)); b.style.setProperty('--sbg', th.swatchBg);
+  b.innerHTML = '<span class="swatch"></span><span class="cname"></span><span class="ctag"></span><span class="chips"></span>';
+  b.querySelector('.cname').textContent = th.name;
+  b.querySelector('.ctag').textContent = th.tagline;
+  th.tags.forEach(t => { const i = document.createElement('i'); i.textContent = t; b.querySelector('.chips').appendChild(i); });
+  b.addEventListener('click', () => setTheme(id));
+  b.addEventListener('mouseenter', () => SFX.hover());
+  modeGrid.appendChild(b);
+});
+
+function openModes() {
+  if (modesOpen) return;
+  modesOpen = true;
+  keysDown.clear();
+  const m = el('modes');
+  m.inert = false; m.classList.remove('hidden');
+  (modeGrid.querySelector('.card.current') || modeGrid.firstElementChild).focus();
+  el('modeBtn').setAttribute('aria-expanded', 'true');
+}
+function closeModes() {
+  if (!modesOpen) return;
+  modesOpen = false;
+  const m = el('modes');
+  m.classList.add('hidden'); m.inert = true;
+  el('modeBtn').setAttribute('aria-expanded', 'false');
+  el('modeBtn').focus();
+}
+el('modeBtn').addEventListener('click', () => (modesOpen ? closeModes() : openModes()));
+el('modesClose').addEventListener('click', closeModes);
+el('modes').addEventListener('pointerdown', e => { e.stopPropagation(); if (e.target === el('modes')) closeModes(); });   // click outside the panel closes it
+el('modes').addEventListener('pointermove', e => e.stopPropagation());
+
+// Change mode: fade to black, restyle everything, start a fresh match, fade back in
+let switching = false;
+function setTheme(id) {
+  closeModes();
+  if (id === currentThemeId || switching || !THEMES[id]) return;
+  switching = true;
+  const f = el('fade');
+  f.classList.add('on');
+  SFX.mode();
+  setTimeout(() => {
+    applyTheme(id);
+    newMatch();
+    setTimeout(() => { f.classList.remove('on'); switching = false; }, 60);
+  }, 320);
+}
+
+/* ---------- 22. One tiny slice of time ---------- */
+// h is always STEP (1/480 second), so the physics behaves the same on every screen and frame rate.
+function physicsStep(h) {
+  simTime += h;
+  // 1. Move your paddle toward the pointer (smooth, with a speed limit). Heavier modes follow more slowly.
+  const k = 1 - Math.exp(-PHYS.paddleRate * h);
+  let mx = (target.x - paddle.position.x) * k;
+  let mz = (target.z - paddle.position.z) * k;
+  const maxMove = MAX_PADDLE_SPEED * h;
+  const moveLen = Math.hypot(mx, mz);
+  if (moveLen > maxMove) { mx *= maxMove / moveLen; mz *= maxMove / moveLen; }
+  paddle.position.x += mx;
+  paddle.position.z += mz;
+
+  // 1b. Move the computer's paddle
+  aiMove(h);
+
+  // The puck is frozen while serving and on the win screen
+  if (state !== 'playing' && state !== 'goal') return;
+
+  // 2. Slide the puck: friction slows it down, spin fades, rough ground gives it little random kicks
+  puckPos.x += puckVel.x * h;
+  puckPos.z += puckVel.z * h;
+  const slow = Math.exp(-PHYS.friction * h);
+  puckVel.x *= slow;
+  puckVel.z *= slow;
+  puckSpin *= Math.exp(-PHYS.spinDamp * h);
+  if (PHYS.bump > 0 && puckVel.x * puckVel.x + puckVel.z * puckVel.z > 1) {
+    const kick = PHYS.bump * 3 * Math.sqrt(h);
+    puckVel.x += (Math.random() - 0.5) * 2 * kick;
+    puckVel.z += (Math.random() - 0.5) * 2 * kick;
+  }
+
+  // 3. Collisions. Two passes, so a puck squeezed between a paddle and a wall is pushed out cleanly.
+  collidePaddle(paddle, mx / h, mz / h);
+  collidePaddle(cpu, cpuVel.x, cpuVel.z);
+  collideWalls();
+  collidePaddle(paddle, mx / h, mz / h);
+  collidePaddle(cpu, cpuVel.x, cpuVel.z);
+  collideWalls();
+
+  // 4. Speed limit, and stop completely when almost still
+  const speed = Math.hypot(puckVel.x, puckVel.z);
+  if (speed > PHYS.maxSpeed) {
+    puckVel.x *= PHYS.maxSpeed / speed;
+    puckVel.z *= PHYS.maxSpeed / speed;
+  } else if (speed < 0.03) {
+    puckVel.x = 0; puckVel.z = 0;
+  }
+
+  // 4b. Safety net: a puck resting in a corner pocket next to an end wall can't be reached
+  //     by either paddle, so give it a gentle nudge toward the middle after a few seconds.
+  if (puckVel.x === 0 && puckVel.z === 0) idleTime += h; else idleTime = 0;
+  if (idleTime > 2.5 && Math.abs(puckPos.z) > TABLE_L / 2 - 1.8) {
+    puckVel.x = -(Math.sign(puckPos.x) || 1) * 3;
+    puckVel.z = -Math.sign(puckPos.z) * 4;
+    idleTime = 0;
+  }
+
+  // 5. Puck fully over a goal line? That's a goal.
+  //    +z end is YOUR goal (so the computer scores), -z end is the computer's goal.
+  if (state === 'playing' && Math.abs(puckPos.z) > TABLE_L / 2 + PUCK_R) {
+    scoreGoal(puckPos.z > 0 ? 'cpu' : 'you');
+  }
+}
+
+/* ---------- 23. Animation loop ---------- */
+const clock = new THREE.Clock();
+let acc = 0;                       // time waiting to be turned into physics steps
+let swayX = 0, breatheT = 0;
+const lastPad = { x: paddle.position.x, z: paddle.position.z };
+let padVx = 0, padVz = 0, cpuTvx = 0, cpuTvz = 0, puckAngle = 0;
+
+// Everything the player sees that isn't physics: spin, lean, squash, camera movement, post-processing
+function updateVisuals(dt, t) {
+  // The puck
+  puck.position.set(puckPos.x, 0, puckPos.z);
+  puckAngle += puckSpin * dt;
+  puckSpinner.rotation.y = puckAngle;
+  const sp = Math.hypot(puckVel.x, puckVel.z);
+  puckGlow.material.opacity = 0.12 + 0.16 * clamp(sp / 20, 0, 1);
+  if (state === 'serve') {                              // the puck pops in while serving
+    const u = 1 - stateTimer / 0.9;                     // 0 -> 1
+    puck.scale.setScalar(Math.max(0.001, u < 1 ? 1 - Math.pow(1 - u, 3) * Math.cos(u * 9) : 1));
+  } else {
+    puck.scale.setScalar(1);
+  }
+
+  // The paddles lean in the direction they move, and squash a little when they hit
+  if (dt > 0) {
+    padVx += ((paddle.position.x - lastPad.x) / dt - padVx) * Math.min(1, dt * 12);
+    padVz += ((paddle.position.z - lastPad.z) / dt - padVz) * Math.min(1, dt * 12);
+    cpuTvx += (cpuVel.x - cpuTvx) * Math.min(1, dt * 12);
+    cpuTvz += (cpuVel.z - cpuTvz) * Math.min(1, dt * 12);
+  }
+  lastPad.x = paddle.position.x; lastPad.z = paddle.position.z;
+  [[paddle, padVx, padVz], [cpu, cpuTvx, cpuTvz]].forEach(([pad, vx, vz]) => {
+    const u = pad.userData;
+    u.tilt.rotation.z = clamp(-vx * 0.012, -0.3, 0.3);
+    u.tilt.rotation.x = clamp(vz * 0.012, -0.3, 0.3);
+    u.kick = Math.max(0, u.kick - dt * 6);
+    u.knob.scale.y = 1 - 0.3 * u.kick;
+    u.pool.material.opacity = 0.22 + 0.12 * u.kick;
+  });
+
+  // Camera: it drifts slightly toward where you are, breathes gently, shakes on hits, and zooms in on goals
+  swayX += (paddle.position.x * 0.12 - swayX) * Math.min(1, dt * 3);
+  breatheT = t;
+  let sx = 0, sy = 0;
+  if (shake > 0) {
+    shake = Math.max(0, shake - dt * 2.2);
+    sx = (Math.random() - 0.5) * shake * 0.6;
+    sy = (Math.random() - 0.5) * shake * 0.6;
+  }
+  camera.position.set(camBase.x + swayX + sx, camBase.y + Math.sin(breatheT * 0.5) * 0.08 + sy, camBase.z);
+  camLook.x = swayX * 0.5;
+  camera.lookAt(camLook);
+  fovPunch = Math.max(0, fovPunch - dt * 2.2);
+  const fov = 45 - 4 * fovPunch * fovPunch;
+  if (Math.abs(camera.fov - fov) > 0.001) { camera.fov = fov; camera.updateProjectionMatrix(); }
+
+  // Post-processing: animated grain, and the colour fringe grows during shakes
+  gradePass.uniforms.uTime.value = t % 100;
+  gradePass.uniforms.uAb.value = theme.grade.ab + shake * 0.006;
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  // Cap dt so a lag spike (or switching tabs) can't make the physics jump
+  const dt = Math.min(clock.getDelta(), 1 / 30);
+  const t = clock.elapsedTime;
+
+  if (!modesOpen) {                                      // the game is paused while the mode menu is open
+    updateKeyboard(dt);
+    updateFlow(dt);
+    // Goals play in slow motion. Then turn real time into fixed little physics steps.
+    acc += dt * (state === 'goal' ? 0.4 : 1);
+    let n = 0;
+    while (acc >= STEP && n < 24) { physicsStep(STEP); acc -= STEP; n++; }
+    if (n >= 24) acc = 0;
+  }
+
+  updateVisuals(dt, t);
+  updateEffects(dt, t);
+  composer.render();
+}
+
+/* ---------- 24. Start ---------- */
+let savedMode = 'neon', savedLevel = 'normal';
+try { savedMode = localStorage.getItem('neonAirHockeyMode') || 'neon'; savedLevel = localStorage.getItem('neonAirHockeyLevel') || 'normal'; } catch (e) {}
+applyTheme(THEMES[savedMode] ? savedMode : 'neon');
+setLevel(savedLevel);
+animate();
+document.getElementById('boot')?.remove();    // the game started, so hide the loading message
+</script>
+
+</body>
+</html>
